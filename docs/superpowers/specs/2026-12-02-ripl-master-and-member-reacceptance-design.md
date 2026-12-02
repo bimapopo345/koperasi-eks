@@ -1,7 +1,7 @@
 # Master RIPL and Member Reacceptance
 
 **Date:** 2026-12-02
-**Status:** Design approved; awaiting written-spec review
+**Status:** Approved for implementation 2026-12-02
 **Applications:** Koperasi SAMIT (`koperasi-eks`, MongoDB) and Student Dashboard (CodeIgniter 4)
 
 ## Goal
@@ -75,13 +75,13 @@ Historical import is idempotent by exact text hash. Import each of the five dist
 ## Acceptance criteria
 
 1. Sidebar contains RIPL Master, with operator permission filtering.
-2. Staff can create a draft, preview it, activate a new immutable version, and see previous versions in history.
+2. Staff can create a draft, preview it, activate a new immutable version, and see previous versions in history. Each version shows its member acceptance count and a protected member-by-member acceptance history (member, UUID, acceptance date, source, and whether signature evidence is retained).
 3. Master Anggota offers per-member and bulk **Minta TTD RIPL terbaru** actions for the active version, shows pending state, and records the requesting operator.
 4. Only members explicitly marked by admin are gated when they open Student Tabungan.
 5. A marked member must read/accept and submit a digital signature before accessing or submitting savings/withdrawal actions; direct API calls are also blocked until acceptance.
 6. Reacceptance does not reset registration approval or membership status and does not change historical savings data.
 7. Each acceptance preserves its version, accepted text/hash, signature reference, and timestamp. A later acceptance does not overwrite the earlier receipt.
-8. Historical import is repeatable without duplicates and faithfully records five unique texts; unknown legacy dates/versions stay unknown and missing snapshots remain missing.
+8. Historical import is repeatable without duplicates and faithfully records five unique texts and the matching member acceptance receipts; unknown legacy dates/versions stay unknown and missing snapshots remain missing. The audited RIPL content snapshots ship with the private Koperasi application so the deployment job can perform the one-time idempotent import against the production member collection.
 9. Existing invoice TOS templates and invoice behavior are unaffected.
 
 ## Out of scope
