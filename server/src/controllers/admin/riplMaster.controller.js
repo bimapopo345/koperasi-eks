@@ -79,7 +79,23 @@ export async function activateRiplDraft(req, res) {
     refreshedRequirements = await refreshPendingRiplRequirements(target.versionKey, actorId(req));
   } catch (error) {
     console.error("Refresh pending RIPL requests failed after activation:", error.message);
-    return res.status(500).json({ success: false, code: "RIPL_PENDING_REFRESH_FAILED", message: "Versi aktif berubah, tetapi sebagian permintaan anggota perlu diperbarui dari Master Anggota." });
+    if (previous) {
+      try {
+        await RiplMaster.updateOne(
+          { _id: target._id, status: "active" },
+          { $set: { status: "draft", activatedBy: null, activatedAt: null } },
+        );
+        await RiplMaster.updateOne(
+          { _id: previous._id, status: "archived" },
+          { $set: { status: "active" } },
+        );
+        await refreshPendingRiplRequirements(previous.versionKey, actorId(req));
+        return res.status(500).json({ success: false, code: "RIPL_PENDING_REFRESH_FAILED", message: "Aktivasi dibatalkan karena permintaan anggota gagal diperbarui. Coba ulangi aktivasi." });
+      } catch (rollbackError) {
+        console.error("RIPL activation rollback failed:", rollbackError.message);
+      }
+    }
+    return res.status(500).json({ success: false, code: "RIPL_PENDING_REFRESH_FAILED", message: "Aktivasi RIPL belum selesai diperbarui. Periksa status versi dan permintaan anggota sebelum mencoba lagi." });
   }
   return res.json({ success: true, data: target, refreshedRequirements, message: `Versi RIPL aktif. Tidak ada anggota baru yang diminta tanda tangan; ${refreshedRequirements} permintaan yang sudah ada diperbarui ke versi terbaru.` });
 }
