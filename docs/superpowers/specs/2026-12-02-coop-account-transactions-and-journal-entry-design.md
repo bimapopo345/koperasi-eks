@@ -1,7 +1,7 @@
 # Account Transactions normal balance and Journal Entry
 
 **Date:** 2026-12-02
-**Status:** Design approved in conversation; awaiting document review before implementation
+**Status:** Design approved by user; implementation plans are ready for review
 **Application:** Koperasi SAMIT (`koperasi-eks`, MERN/MongoDB)
 
 ## Goal
