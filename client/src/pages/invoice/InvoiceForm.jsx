@@ -401,8 +401,17 @@ function ProductCombobox({ products, value, onSelect, onClear }) {
                   selectProduct(product);
                 }}
               >
-                <span className="inv-combobox-name">
-                  {getProductLabel(product)}
+                <span className="inv-combobox-option-row">
+                  <span className="inv-combobox-name">
+                    {getProductLabel(product)}
+                  </span>
+                  {product.price !== null &&
+                  product.price !== undefined &&
+                  product.price !== "" ? (
+                    <span className="inv-combobox-price">
+                      {formatMoney(product.price, "IDR")}
+                    </span>
+                  ) : null}
                 </span>
               </button>
             ))
