@@ -158,40 +158,95 @@ function isSameObjectId(left, right) {
   return Boolean(leftId && rightId && leftId === rightId);
 }
 
-function paymentMatchesProjection(payment, projection, projectionIndex) {
+function hasDuplicateProjectionId(projections, projectionId) {
+  if (!projectionId) return false;
+  return (projections || []).filter((item) =>
+    isSameObjectId(item?._id, projectionId),
+  ).length > 1;
+}
+
+function breakdownRowMatchesProjection(row, projection, projectionIndex, projections) {
+  const rowId = row?.projectionId;
+  const rowIndex = Number(row?.projectionIndex || 0);
+  if (!rowId) return rowIndex === Number(projectionIndex);
+
+  const matchingIndexes = (projections || [])
+    .map((item, index) =>
+      isSameObjectId(item?._id, rowId) ? index + 1 : null,
+    )
+    .filter(Boolean);
+  if (matchingIndexes.length === 1) {
+    return matchingIndexes[0] === Number(projectionIndex) &&
+      isSameObjectId(projection?._id, rowId);
+  }
+  if (matchingIndexes.length > 1) {
+    return rowIndex === Number(projectionIndex) &&
+      matchingIndexes.includes(rowIndex) &&
+      isSameObjectId(projection?._id, rowId);
+  }
+
+  return !(projections || []).length &&
+    isSameObjectId(projection?._id, rowId);
+}
+
+function paymentMatchesProjection(
+  payment,
+  projection,
+  projectionIndex,
+  projections = [],
+) {
   if (!payment || !projection) return false;
+
+  const breakdown = Array.isArray(payment.coveredProjectionBreakdown)
+    ? payment.coveredProjectionBreakdown
+    : [];
+  if (breakdown.length) {
+    return breakdown.some((item) =>
+      breakdownRowMatchesProjection(item, projection, projectionIndex, projections),
+    );
+  }
 
   const coveredIds = Array.isArray(payment.coveredProjectionIds)
     ? payment.coveredProjectionIds
     : [];
+  const paymentProjectionIndex = Number(payment.projectionIndex || 0);
+  const idIsDuplicated = hasDuplicateProjectionId(projections, projection._id);
   if (coveredIds.length > 0) {
-    return coveredIds.some((id) => isSameObjectId(id, projection._id));
+    const coversId = coveredIds.some((id) =>
+      isSameObjectId(id, projection._id),
+    );
+    return coversId && (!idIsDuplicated || paymentProjectionIndex === Number(projectionIndex));
   }
 
-  if (payment.projectionId && isSameObjectId(payment.projectionId, projection._id)) {
-    return true;
+  if (payment.projectionId) {
+    const matchesId = isSameObjectId(payment.projectionId, projection._id);
+    return matchesId && (!idIsDuplicated || paymentProjectionIndex === Number(projectionIndex));
   }
-  return (
-    Number(payment.projectionIndex || 0) > 0 &&
-    Number(payment.projectionIndex) === Number(projectionIndex)
-  );
+
+  return paymentProjectionIndex > 0 && paymentProjectionIndex === Number(projectionIndex);
 }
 
 /** Amount of a payment attributed to one cicilan (multi-cover uses breakdown). */
-function paymentContributionToProjection(payment, projection, projectionIndex) {
-  if (!paymentMatchesProjection(payment, projection, projectionIndex)) return 0;
+function paymentContributionToProjection(
+  payment,
+  projection,
+  projectionIndex,
+  projections = [],
+) {
+  if (
+    !paymentMatchesProjection(payment, projection, projectionIndex, projections)
+  ) return 0;
 
   const breakdown = Array.isArray(payment.coveredProjectionBreakdown)
     ? payment.coveredProjectionBreakdown
     : [];
   if (breakdown.length > 0) {
-    const row = breakdown.find(
-      (item) =>
-        isSameObjectId(item?.projectionId, projection._id) ||
-        (Number(item?.projectionIndex || 0) > 0 &&
-          Number(item.projectionIndex) === Number(projectionIndex)),
+    const matchingRows = breakdown.filter((item) =>
+      breakdownRowMatchesProjection(item, projection, projectionIndex, projections),
     );
-    return roundMoney(row?.amount || 0);
+    return roundMoney(
+      matchingRows.reduce((sum, item) => sum + roundMoney(item?.amount), 0),
+    );
   }
 
   const coveredIds = Array.isArray(payment.coveredProjectionIds)
@@ -300,14 +355,24 @@ function buildProjectionReceivableDetails(invoice, asOfDate) {
           .filter((payment) =>
             projection.synthetic
               ? !payment.projectionId && !payment.projectionIndex
-              : paymentMatchesProjection(payment, projection, projectionIndex),
+                : paymentMatchesProjection(
+                    payment,
+                    projection,
+                    projectionIndex,
+                    projections,
+                  ),
           )
           .reduce(
             (sum, payment) =>
               sum +
               (projection.synthetic
                 ? roundMoney(payment.amount || 0)
-                : paymentContributionToProjection(payment, projection, projectionIndex)),
+                : paymentContributionToProjection(
+                    payment,
+                    projection,
+                    projectionIndex,
+                    projections,
+                  )),
             0,
           ),
       );
@@ -366,19 +431,10 @@ function computePaymentReputation(invoice) {
     const dueDate = new Date(projection.estimateDate);
     if (Number.isNaN(dueDate.getTime())) continue;
 
-    const matchingPayments = payments.filter((payment) => {
-      const coveredIds = Array.isArray(payment.coveredProjectionIds)
-        ? payment.coveredProjectionIds
-        : [];
-      if (coveredIds.length > 0) {
-        return coveredIds.some((id) => isSameObjectId(id, projection._id));
-      }
-      return payment.projectionId
-        ? isSameObjectId(payment.projectionId, projection._id)
-        : Number(payment.projectionIndex || 0) > 0 &&
-          Number(payment.projectionIndex) ===
-            (projections.indexOf(projection) + 1);
-    });
+    const projectionIndex = projections.indexOf(projection) + 1;
+    const matchingPayments = payments.filter((payment) =>
+      paymentMatchesProjection(payment, projection, projectionIndex, projections),
+    );
 
     for (const payment of matchingPayments) {
       const payDate = new Date(payment.paymentDate);
@@ -386,7 +442,8 @@ function computePaymentReputation(invoice) {
       const contribution = paymentContributionToProjection(
         payment,
         projection,
-        projections.indexOf(projection) + 1,
+        projectionIndex,
+        projections,
       );
       totalPaid += contribution;
 

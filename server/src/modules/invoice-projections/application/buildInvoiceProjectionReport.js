@@ -80,28 +80,59 @@ const formatInstallmentCoverage = (indexes) => {
 };
 
 const getPaymentProjectionIndexes = (payment, projections) => {
-  const indexById = new Map(
-    projections.map((projection, index) => [idValue(projection?._id), index + 1]),
-  );
+  const indexesById = new Map();
+  projections.forEach((projection, index) => {
+    const id = idValue(projection?._id);
+    if (!id) return;
+    const indexes = indexesById.get(id) || [];
+    indexes.push(index + 1);
+    indexesById.set(id, indexes);
+  });
   const indexes = [];
   const addIndex = (value) => {
     const index = Number(value);
     if (Number.isInteger(index) && index > 0) indexes.push(index);
+  };
+  const addUniqueIdIndex = (id) => {
+    const matches = indexesById.get(idValue(id)) || [];
+    if (matches.length === 1) addIndex(matches[0]);
+  };
+  const addBreakdownIndex = (item) => {
+    const id = idValue(item?.projectionId);
+    const rowIndex = Number(item?.projectionIndex || 0);
+    if (!id) {
+      addIndex(rowIndex);
+      return;
+    }
+
+    const matches = indexesById.get(id) || [];
+    if (matches.length === 1) addIndex(matches[0]);
+    else if (matches.length > 1 && matches.includes(rowIndex)) addIndex(rowIndex);
   };
   const breakdown = Array.isArray(payment?.coveredProjectionBreakdown)
     ? payment.coveredProjectionBreakdown
     : [];
 
   if (breakdown.length) {
-    breakdown.forEach((item) => {
-      addIndex(item?.projectionIndex || indexById.get(idValue(item?.projectionId)));
-    });
+    breakdown.forEach(addBreakdownIndex);
   } else {
     const coveredIds = parseIdList(payment?.coveredProjectionIds);
     if (coveredIds.length) {
-      coveredIds.forEach((id) => addIndex(indexById.get(id)));
+      if (coveredIds.length === 1) {
+        const matches = indexesById.get(coveredIds[0]) || [];
+        if (matches.length === 1) addIndex(matches[0]);
+        else if (matches.includes(Number(payment?.projectionIndex))) {
+          addIndex(payment.projectionIndex);
+        }
+      } else {
+        coveredIds.forEach(addUniqueIdIndex);
+      }
     } else if (payment?.projectionId) {
-      addIndex(indexById.get(idValue(payment.projectionId)));
+      const matches = indexesById.get(idValue(payment.projectionId)) || [];
+      if (matches.length === 1) addIndex(matches[0]);
+      else if (matches.includes(Number(payment.projectionIndex))) {
+        addIndex(payment.projectionIndex);
+      }
     } else {
       addIndex(payment?.projectionIndex);
     }
@@ -244,7 +275,7 @@ function buildMonthlyReport(invoices, filters) {
 
       projections.forEach((projection, index) => {
         const id = projectionId(projection, index);
-        const allocation = allocations.get(id);
+        const allocation = allocations.get(`index:${index + 1}`);
         const projectionDate = dateKey(projection.estimateDate);
         const projectedAmount = isInRange(projectionDate, startDate, endDate)
           ? money(projection.amount)
@@ -294,7 +325,7 @@ function buildMonthlyReport(invoices, filters) {
         );
 
         rows.push({
-          id: `${invoiceId}:${id}`,
+          id: `${invoiceId}:projection:${index + 1}:${id}`,
           rowType: "projection",
           invoiceId,
           invoiceNumber: invoice.invoiceNumber || "-",
@@ -398,7 +429,7 @@ function buildYearlyReport(invoices, filters) {
 
       inRangeProjections.forEach(({ projection, index }) => {
         const id = projectionId(projection, index);
-        const allocation = allocations.get(id);
+        const allocation = allocations.get(`index:${index + 1}`);
         const paidToDate = money(
           (allocation?.contributions || [])
             .filter((item) => isBeforeCutoff(item.paymentDate, asOfDate))

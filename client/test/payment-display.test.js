@@ -80,6 +80,62 @@ test("keeps a single-projection payment as a regular realization", () => {
   assert.equal(paymentRow.paymentDisplay.rowSpan, 1);
 });
 
+test("renders duplicate projection IDs as separate installment rows", () => {
+  const payment = {
+    _id: "payment-duplicate-projections",
+    amount: 300,
+    coveredProjectionIds: ["duplicate-id", "duplicate-id"],
+    coveredProjectionBreakdown: [
+      { projectionId: "duplicate-id", projectionIndex: 1, amount: 100 },
+      { projectionId: "duplicate-id", projectionIndex: 10, amount: 200 },
+    ],
+  };
+  const projections = Array.from({ length: 10 }, (_, index) =>
+    projection(index === 0 || index === 9 ? "duplicate-id" : `p${index + 1}`),
+  );
+  projections[0].realizations = [payment];
+  projections[9].realizations = [payment];
+
+  const rows = buildLinkedPaymentDisplayRows(projections, {
+    expandedPaymentKeys: new Set(["id:payment-duplicate-projections"]),
+  });
+  const paymentRows = rows.filter((row) => row.payment);
+
+  assert.deepEqual(
+    paymentRows.map((row) => row.paymentDisplay.amount),
+    [100, 200],
+  );
+  assert.notEqual(paymentRows[0].key, paymentRows[1].key);
+});
+
+test("follows stable projection IDs after earlier installments are removed", () => {
+  const payment = {
+    _id: "payment-shifted-installments",
+    amount: 100,
+    coveredProjectionIds: ["stable-projection", "p3"],
+    coveredProjectionBreakdown: [
+      { projectionId: "stable-projection", projectionIndex: 1, amount: 70 },
+      { projectionId: "p3", amount: 30 },
+    ],
+  };
+  const projections = [
+    projection("new-first"),
+    projection("stable-projection", payment),
+    projection("p3", payment),
+  ];
+
+  const rows = buildLinkedPaymentDisplayRows(projections, {
+    expandedPaymentKeys: new Set(["id:payment-shifted-installments"]),
+  });
+  const paymentRows = rows.filter((row) => row.payment);
+
+  assert.deepEqual(
+    paymentRows.map((row) => row.paymentDisplay.amount),
+    [70, 30],
+  );
+  assert.equal(paymentRows[0].paymentDisplay.label, "Cicilan 2–3");
+});
+
 test("expands a merged payment into per-cicilan details", () => {
   const rows = buildLinkedPaymentDisplayRows(
     [

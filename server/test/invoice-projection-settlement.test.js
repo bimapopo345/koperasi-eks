@@ -33,7 +33,7 @@ test("splits one payment across its explicit projection breakdown without double
   assert.equal(contributions.reduce((sum, amount) => sum + amount, 0), payment.amount);
 });
 
-test("uses projectionId as source of truth and supports legacy projectionIndex", async () => {
+test("uses projectionId when it uniquely identifies a projection", async () => {
   const { paymentContributionToProjection } = await loadSettlement();
   const linkedPayment = { amount: 75, projectionId: "p1", projectionIndex: 2 };
   const legacyPayment = { amount: 30, projectionIndex: 2 };
@@ -49,4 +49,93 @@ test("does not duplicate an ambiguous legacy multi-projection payment", async ()
 
   assert.equal(paymentContributionToProjection(payment, { _id: "p1" }, 1), 0);
   assert.equal(paymentContributionToProjection(payment, { _id: "p2" }, 2), 0);
+});
+
+test("uses the installment index to disambiguate duplicate projection IDs", async () => {
+  const { paymentContributionToProjection } = await loadSettlement();
+  const projections = Array.from({ length: 10 }, (_, index) => ({
+    _id: index === 0 || index === 9 ? "duplicate-id" : `p${index + 1}`,
+  }));
+  const payment = {
+    amount: 70,
+    projectionId: "duplicate-id",
+    projectionIndex: 10,
+  };
+
+  assert.equal(
+    paymentContributionToProjection(payment, projections[0], 1, projections),
+    0,
+  );
+  assert.equal(
+    paymentContributionToProjection(payment, projections[9], 10, projections),
+    70,
+  );
+});
+
+test("keeps a uniquely identified payment attached when installment indexes shift", async () => {
+  const { paymentContributionToProjection } = await loadSettlement();
+  const projections = [{ _id: "new-first" }, { _id: "stable-projection" }];
+  const payment = {
+    amount: 70,
+    projectionId: "stable-projection",
+    projectionIndex: 1,
+  };
+
+  assert.equal(
+    paymentContributionToProjection(payment, projections[0], 1, projections),
+    0,
+  );
+  assert.equal(
+    paymentContributionToProjection(payment, projections[1], 2, projections),
+    70,
+  );
+});
+
+test("resolves indexed and ID-only rows independently in a mixed breakdown", async () => {
+  const { paymentContributionToProjection } = await loadSettlement();
+  const projections = [{ _id: "p1" }, { _id: "p2" }, { _id: "p3" }];
+  const payment = {
+    amount: 150,
+    coveredProjectionBreakdown: [
+      { projectionId: "p1", projectionIndex: 1, amount: 50 },
+      { projectionId: "p3", amount: 100 },
+    ],
+  };
+
+  assert.equal(
+    paymentContributionToProjection(payment, projections[0], 1, projections),
+    50,
+  );
+  assert.equal(
+    paymentContributionToProjection(payment, projections[1], 2, projections),
+    0,
+  );
+  assert.equal(
+    paymentContributionToProjection(payment, projections[2], 3, projections),
+    100,
+  );
+});
+
+test("allocates a multi-installment payment by index when IDs are duplicated", async () => {
+  const { allocateInvoicePaymentsToProjections } = await loadSettlement();
+  const duplicateProjection = { _id: "duplicate-id" };
+  const payment = {
+    _id: "payment-duplicate-projections",
+    amount: 300,
+    coveredProjectionIds: ["duplicate-id", "duplicate-id"],
+    coveredProjectionBreakdown: [
+      { projectionId: "duplicate-id", projectionIndex: 1, amount: 100 },
+      { projectionId: "duplicate-id", projectionIndex: 10, amount: 200 },
+    ],
+  };
+
+  const projections = [
+    duplicateProjection,
+    ...Array.from({ length: 8 }, (_, index) => ({ _id: `p${index + 2}` })),
+    { _id: "duplicate-id" },
+  ];
+  const { allocations } = allocateInvoicePaymentsToProjections(projections, [payment]);
+
+  assert.equal(allocations.get("index:1").paidAmount, 100);
+  assert.equal(allocations.get("index:10").paidAmount, 200);
 });

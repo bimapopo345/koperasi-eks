@@ -462,7 +462,7 @@ export default function AgedReceivables() {
             {buckets.flatMap((bucket) => {
               const row = rows.find((item) => item.customerId === expandedCustomer);
               return (row?.buckets?.[bucket.key]?.details || []).map((detail) => (
-                <div key={`${detail.invoiceNumber}-${detail.projectionId}`} className="ar-detail-item">
+                <div key={`${detail.invoiceNumber}-${detail.projectionIndex}-${detail.projectionId}`} className="ar-detail-item">
                   <div>
                     <strong>{detail.invoiceNumber} - Cicilan {detail.projectionIndex}</strong>
                     <span>{detail.projectionDescription}</span>
