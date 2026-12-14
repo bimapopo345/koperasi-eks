@@ -447,6 +447,26 @@
   font-weight: 700;
 }
 
+.inv-combobox-option-row {
+  width: 100%;
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.inv-combobox-option-row .inv-combobox-name {
+  min-width: 0;
+}
+
+.inv-combobox-price {
+  flex: 0 0 auto;
+  color: #64748b;
+  font-size: 0.9rem;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
 .inv-combobox-meta {
   color: #64748b;
   font-size: 0.78rem;
