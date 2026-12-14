@@ -127,6 +127,44 @@ test("monthly projection report assigns early allocations to the scheduled insta
   assert.deepEqual(februaryInstallment.paymentDates, ["2026-01-15"]);
 });
 
+test("projection report keeps payments on the selected installment when projection IDs are duplicated", async () => {
+  const buildInvoiceProjectionReport = await loadReportBuilder();
+  const projections = Array.from({ length: 10 }, (_, index) => ({
+    _id: index === 0 || index === 9 ? "duplicate-projection-id" : `p${index + 1}`,
+    description: `Cicilan ${index + 1}`,
+    estimateDate: `2026-${String(index + 1).padStart(2, "0")}-10T00:00:00.000Z`,
+    amount: index === 9 ? 200 : 100,
+  }));
+  const report = buildInvoiceProjectionReport([{
+    _id: "invoice-duplicate-projection-id",
+    invoiceNumber: "DTSTG2511001",
+    customerSnapshot: { name: "Member" },
+    currency: "IDR",
+    status: "partial",
+    total: 1_100,
+    totalPaid: 200,
+    projections,
+    payments: [{
+      _id: "payment-installment-10",
+      paymentDate: "2026-09-10T00:00:00.000Z",
+      amount: 200,
+      projectionId: "duplicate-projection-id",
+      projectionIndex: 10,
+    }],
+  }], {
+    mode: "monthly",
+    startDate: "2026-01-01",
+    endDate: "2026-10-31",
+    asOfDate: "2026-10-31T23:59:59.999Z",
+  });
+
+  const installmentOne = report.rows.find((row) => row.projectionIndex === 1);
+  const installmentTen = report.rows.find((row) => row.projectionIndex === 10);
+  assert.equal(installmentOne.realizedAmount, 0);
+  assert.equal(installmentTen.realizedAmount, 200);
+  assert.notEqual(installmentOne.id, installmentTen.id);
+});
+
 test("monthly report groups a batched early payment under due installments and exposes each allocation", async () => {
   const buildInvoiceProjectionReport = await loadReportBuilder();
   const projections = [

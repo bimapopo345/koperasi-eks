@@ -248,6 +248,13 @@ function normalizeDiscounts(rawDiscounts, subtotal) {
 }
 
 function normalizeProjections(rawProjections, currentProjections = []) {
+  const currentIdCounts = new Map();
+  for (const projection of currentProjections) {
+    const id = normalizeObjectId(projection?._id);
+    if (id) currentIdCounts.set(String(id), (currentIdCounts.get(String(id)) || 0) + 1);
+  }
+  const seenIdCounts = new Map();
+
   return parseFlexibleArray(rawProjections)
     .map((projection, index) => {
       const estimateDate = ensureDate(
@@ -269,16 +276,30 @@ function normalizeProjections(rawProjections, currentProjections = []) {
         amount,
       };
 
+      let candidateId = null;
       if (
         projection?._id &&
         mongoose.Types.ObjectId.isValid(String(projection._id))
       ) {
-        normalizedProjection._id = projection._id;
+        candidateId = projection._id;
       } else if (
         currentProjections[index]?._id &&
         mongoose.Types.ObjectId.isValid(String(currentProjections[index]._id))
       ) {
-        normalizedProjection._id = currentProjections[index]._id;
+        candidateId = currentProjections[index]._id;
+      }
+
+      if (candidateId) {
+        const id = String(candidateId);
+        const occurrence = (seenIdCounts.get(id) || 0) + 1;
+        seenIdCounts.set(id, occurrence);
+        if (occurrence > 1 && occurrence > (currentIdCounts.get(id) || 0)) {
+          throw new ApiError(
+            400,
+            `Cicilan #${index + 1} menggunakan ID yang sama dengan cicilan lain`,
+          );
+        }
+        normalizedProjection._id = candidateId;
       }
 
       return normalizedProjection;
@@ -377,7 +398,12 @@ function enrichProjections(projections, payments) {
     const projectionIndex = index + 1;
     const realizations = safePayments
       .filter((payment) =>
-        paymentMatchesProjection(payment, projection, projectionIndex),
+        paymentMatchesProjection(
+          payment,
+          projection,
+          projectionIndex,
+          projections,
+        ),
       )
       .map((payment) => ({
         ...payment,
@@ -388,7 +414,13 @@ function enrichProjections(projections, payments) {
     const paidAmount = clampMoney(
       safePayments.reduce(
         (sum, payment) =>
-          sum + paymentContributionToProjection(payment, projection, projectionIndex),
+          sum +
+            paymentContributionToProjection(
+              payment,
+              projection,
+              projectionIndex,
+              projections,
+            ),
         0,
       ),
     );
@@ -753,14 +785,28 @@ function resolveInvoiceProjectionForPayment(
     throw new ApiError(400, "Pilih cicilan/proyeksi pembayaran");
   }
 
-  const projectionWithIndex = projections
-    .map((projection, index) => ({ projection, projectionIndex: index + 1 }))
-    .find(({ projection, projectionIndex: currentIndex }) => {
-      if (projectionId && sameObjectId(projection._id, projectionId)) {
-        return true;
+  const indexedProjection = projectionIndex
+    ? {
+        projection: projections[projectionIndex - 1],
+        projectionIndex,
       }
-      return projectionIndex && projectionIndex === currentIndex;
-    });
+    : null;
+  if (projectionIndex && !indexedProjection.projection) {
+    throw new ApiError(404, "Cicilan/proyeksi pembayaran tidak ditemukan");
+  }
+  if (
+    indexedProjection?.projection &&
+    projectionId &&
+    !sameObjectId(indexedProjection.projection._id, projectionId)
+  ) {
+    throw new ApiError(400, "ID cicilan tidak sesuai dengan nomor cicilan");
+  }
+
+  const projectionWithIndex = indexedProjection || projections
+    .map((projection, index) => ({ projection, projectionIndex: index + 1 }))
+    .find(({ projection }) =>
+      projectionId && sameObjectId(projection._id, projectionId),
+    );
 
   if (!projectionWithIndex) {
     throw new ApiError(404, "Cicilan/proyeksi pembayaran tidak ditemukan");
@@ -775,7 +821,13 @@ function resolveInvoiceProjectionForPayment(
       )
       .reduce(
         (sum, payment) =>
-          sum + paymentContributionToProjection(payment, projection, resolvedIndex),
+          sum +
+            paymentContributionToProjection(
+              payment,
+              projection,
+              resolvedIndex,
+              projections,
+            ),
         0,
       ),
   );
@@ -800,23 +852,52 @@ function resolveInvoiceProjectionForPayment(
   };
 }
 
-function resolveMultipleProjectionsForPayment(invoice, projectionIds, excludePaymentId = null) {
+function resolveMultipleProjectionsForPayment(
+  invoice,
+  projectionSelections,
+  excludePaymentId = null,
+  selectionByIndex = false,
+) {
   const projections = invoice?.projections || [];
-  if (!projections.length || !projectionIds.length) {
+  if (!projections.length || !projectionSelections.length) {
     throw new ApiError(400, "Pilih cicilan/proyeksi pembayaran");
   }
 
   const resolved = [];
-  for (const rawId of projectionIds) {
-    const projectionId = normalizeObjectId(rawId);
-    if (!projectionId) continue;
-
-    const match = projections
-      .map((projection, index) => ({ projection, projectionIndex: index + 1 }))
-      .find(({ projection }) => sameObjectId(projection._id, projectionId));
+  const seenIndexes = new Set();
+  for (const rawSelection of projectionSelections) {
+    let match = null;
+    if (selectionByIndex) {
+      const projectionIndex = normalizeNumber(rawSelection, 0);
+      if (
+        !Number.isInteger(projectionIndex) ||
+        projectionIndex < 1 ||
+        projectionIndex > projections.length
+      ) {
+        throw new ApiError(404, `Cicilan/proyeksi ${rawSelection} tidak ditemukan`);
+      }
+      if (seenIndexes.has(projectionIndex)) {
+        throw new ApiError(400, `Cicilan ${projectionIndex} dipilih lebih dari sekali`);
+      }
+      seenIndexes.add(projectionIndex);
+      match = {
+        projection: projections[projectionIndex - 1],
+        projectionIndex,
+      };
+    } else {
+      const projectionId = normalizeObjectId(rawSelection);
+      if (!projectionId) continue;
+      const matches = projections
+        .map((projection, index) => ({ projection, projectionIndex: index + 1 }))
+        .filter(({ projection }) => sameObjectId(projection._id, projectionId));
+      if (matches.length > 1) {
+        throw new ApiError(400, "ID cicilan ambigu; kirim nomor cicilan yang spesifik");
+      }
+      match = matches[0] || null;
+    }
 
     if (!match) {
-      throw new ApiError(404, `Cicilan/proyeksi ${rawId} tidak ditemukan`);
+      throw new ApiError(404, `Cicilan/proyeksi ${rawSelection} tidak ditemukan`);
     }
 
     const { projection, projectionIndex } = match;
@@ -829,7 +910,12 @@ function resolveMultipleProjectionsForPayment(invoice, projectionIds, excludePay
         .reduce(
           (sum, payment) =>
             sum +
-            paymentContributionToProjection(payment, projection, projectionIndex),
+            paymentContributionToProjection(
+              payment,
+              projection,
+              projectionIndex,
+              projections,
+            ),
           0,
         ),
     );
@@ -917,25 +1003,48 @@ async function normalizeInvoicePaymentInput(req, invoice, options = {}) {
   )
     ? existingPayment.coveredProjectionBreakdown
     : [];
+  const indexedBreakdown = existingBreakdown.filter(
+    (row) => Number(row?.projectionIndex || 0) > 0,
+  );
   const isMultiCoverEdit =
     existingCoveredIds.length > 1 || existingBreakdown.length > 1;
 
   let projectionMarker = null;
   if (isMultiCoverEdit) {
     // Multi-cover: amount is total across covered cicilan, not one projection remaining.
-    const idSource =
-      existingCoveredIds.length > 0
-        ? existingCoveredIds
-        : existingBreakdown
-            .map((row) => normalizeObjectId(row?.projectionId))
-            .filter(Boolean);
+    const projectionSelections = indexedBreakdown.length
+      ? indexedBreakdown.map((row) => ({ projectionIndex: Number(row.projectionIndex) }))
+      : (existingCoveredIds.length > 0
+          ? existingCoveredIds
+          : existingBreakdown
+              .map((row) => normalizeObjectId(row?.projectionId))
+              .filter(Boolean)
+        ).map((projectionId) => ({ projectionId }));
     let multiRemaining = 0;
-    for (const projId of idSource) {
-      const match = (invoice.projections || [])
-        .map((projection, index) => ({ projection, projectionIndex: index + 1 }))
-        .find(({ projection }) => sameObjectId(projection._id, projId));
+    for (const selection of projectionSelections) {
+      const projections = invoice.projections || [];
+      const projectionIndex = Number(selection.projectionIndex || 0);
+      const indexedProjection = projectionIndex > 0
+        ? projections[projectionIndex - 1]
+        : null;
+      if (projectionIndex > 0 && !indexedProjection) {
+        throw new ApiError(400, "Nomor cicilan tersimpan tidak valid");
+      }
+      const matchesById = projectionIndex > 0
+        ? []
+        : projections
+            .map((projection, index) => ({ projection, projectionIndex: index + 1 }))
+            .filter(({ projection }) =>
+              sameObjectId(projection._id, selection.projectionId),
+            );
+      if (matchesById.length > 1) {
+        throw new ApiError(400, "Pembayaran ini memakai ID cicilan ambigu; perlu diperiksa manual");
+      }
+      const match = projectionIndex > 0
+        ? { projection: indexedProjection, projectionIndex }
+        : matchesById[0] || null;
       if (!match) continue;
-      const { projection, projectionIndex } = match;
+      const { projection, projectionIndex: resolvedIndex } = match;
       const paidElsewhere = clampMoney(
         (invoice.payments || [])
           .filter(
@@ -949,7 +1058,8 @@ async function normalizeInvoicePaymentInput(req, invoice, options = {}) {
               paymentContributionToProjection(
                 payment,
                 projection,
-                projectionIndex,
+                resolvedIndex,
+                projections,
               ),
             0,
           ),
@@ -966,7 +1076,11 @@ async function normalizeInvoicePaymentInput(req, invoice, options = {}) {
       );
     }
     projectionMarker = {
-      projectionId: existingPayment?.projectionId || idSource[0] || null,
+      projectionId:
+        existingPayment?.projectionId ||
+        existingBreakdown[0]?.projectionId ||
+        projectionSelections[0]?.projectionId ||
+        null,
       projectionIndex: existingPayment?.projectionIndex || null,
       projectionDescription: existingPayment?.projectionDescription || "",
       projectionDueDate: existingPayment?.projectionDueDate || null,
@@ -1978,10 +2092,26 @@ export const addInvoicePayment = asyncHandler(async (req, res) => {
   }
 
   const body = req.body || {};
+  const rawProjectionIndexes = parseFlexibleArray(
+    getPaymentBodyValue(body, ["projectionIndexes", "projection_indexes"]),
+  );
   const rawProjectionIds = parseFlexibleArray(
     getPaymentBodyValue(body, ["projectionIds", "projection_ids"]),
   );
-  const isMultiProjection = rawProjectionIds.length > 1;
+  const selectionByIndex = rawProjectionIndexes.length > 0;
+  const projectionSelections = selectionByIndex
+    ? rawProjectionIndexes
+    : rawProjectionIds;
+  const isMultiProjection = projectionSelections.length > 1;
+  if (selectionByIndex && !isMultiProjection) {
+    const projectionIndex = normalizeNumber(rawProjectionIndexes[0], 0);
+    const projection = invoice.projections?.[projectionIndex - 1];
+    if (!Number.isInteger(projectionIndex) || !projection || projectionIndex < 1) {
+      throw new ApiError(404, `Cicilan/proyeksi ${rawProjectionIndexes[0]} tidak ditemukan`);
+    }
+    body.projectionIndex = String(projectionIndex);
+    body.projectionId = body.projectionId || projection._id;
+  }
 
   if (!isMultiProjection) {
     let createdTransaction = null;
@@ -2035,7 +2165,9 @@ export const addInvoicePayment = asyncHandler(async (req, res) => {
   // Multi: one payment + one journal covering all selected cicilan (match bank mutation)
   const resolvedProjections = resolveMultipleProjectionsForPayment(
     invoice,
-    rawProjectionIds,
+    projectionSelections,
+    null,
+    selectionByIndex,
   );
 
   const paymentDate = ensureDate(

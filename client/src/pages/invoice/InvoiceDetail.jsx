@@ -281,7 +281,7 @@ function PrintProjectionTable({
               ).toLowerCase();
 
               return (
-                <tr key={projection._id || `${projection.description}-${index}`}>
+                <tr key={`projection-${index + 1}-${projection._id || "missing-id"}`}>
                   <td className="center">{index + 1}</td>
                   <td>{projection.description || `Cicilan ${index + 1}`}</td>
                   <td>{formatDate(getProjectionDueDate(projection))}</td>
@@ -496,7 +496,7 @@ export default function InvoiceDetail({
     senderName: "",
     notes: "",
   });
-  const [selectedProjectionIds, setSelectedProjectionIds] = useState([]);
+  const [selectedProjectionIndexes, setSelectedProjectionIndexes] = useState([]);
   const [savingPayment, setSavingPayment] = useState(false);
 
   const getInvoicePrintFileName = useCallback(
@@ -893,6 +893,14 @@ export default function InvoiceDetail({
     [invoice],
   );
 
+  const getInvoiceProjectionIndex = useCallback(
+    (projection) => {
+      const index = (invoice?.projections || []).indexOf(projection);
+      return index >= 0 ? index + 1 : Number(projection?.projectionIndex || 0);
+    },
+    [invoice?.projections],
+  );
+
   const suggestedPaymentProjection = useMemo(() => {
   if (!outstandingProjections.length) return null;
 
@@ -909,12 +917,12 @@ export default function InvoiceDetail({
   const projectionOptions = useMemo(
     () =>
       outstandingProjections.map((projection, index) => {
-        const projectionIndex = projection.projectionIndex || index + 1;
+        const projectionIndex = getInvoiceProjectionIndex(projection) || index + 1;
         const isSuggested =
           suggestedPaymentProjection &&
-          String(suggestedPaymentProjection._id) === String(projection._id);
+          getInvoiceProjectionIndex(suggestedPaymentProjection) === projectionIndex;
         return {
-          value: projection._id,
+          value: String(projectionIndex),
           label: `${isSuggested ? "Suggested - " : ""}Cicilan ${projectionIndex} - ${
             projection.description || "Projection"
           }`,
@@ -939,7 +947,7 @@ export default function InvoiceDetail({
             .join(" "),
         };
       }),
-    [invoice, outstandingProjections, suggestedPaymentProjection],
+    [getInvoiceProjectionIndex, invoice, outstandingProjections, suggestedPaymentProjection],
   );
 
   const selectedAccount = useMemo(
@@ -951,11 +959,21 @@ export default function InvoiceDetail({
   );
 
   const selectedPaymentProjection = useMemo(
-    () =>
-      (invoice?.projections || []).find(
+    () => {
+      const projections = invoice?.projections || [];
+      const projectionIndex = Number(paymentForm.projectionIndex);
+      if (
+        Number.isInteger(projectionIndex) &&
+        projectionIndex > 0 &&
+        projectionIndex <= projections.length
+      ) {
+        return projections[projectionIndex - 1];
+      }
+      return projections.find(
         (projection) => String(projection._id) === String(paymentForm.projectionId),
-      ),
-    [invoice, paymentForm.projectionId],
+      );
+    },
+    [invoice, paymentForm.projectionId, paymentForm.projectionIndex],
   );
 
   const invoiceIsDraft = invoice?.status === "draft";
@@ -1036,13 +1054,13 @@ export default function InvoiceDetail({
   const paymentCurrencyPrefix =
     selectedAccount?.currency || invoice?.currency || "Rp";
   const multiProjectionTotal = useMemo(() => {
-    if (selectedProjectionIds.length <= 1) return 0;
+    if (selectedProjectionIndexes.length <= 1) return 0;
     return (invoice?.projections || [])
-      .filter((p) => selectedProjectionIds.some((id) => String(id) === String(p._id)))
+      .filter((_, index) => selectedProjectionIndexes.includes(index + 1))
       .reduce((sum, p) => sum + Number(p.remainingAmount ?? p.amount ?? 0), 0);
-  }, [invoice, selectedProjectionIds]);
+  }, [invoice, selectedProjectionIndexes]);
 
-  const paymentAmount = selectedProjectionIds.length > 1 && !editingPaymentId
+  const paymentAmount = selectedProjectionIndexes.length > 1 && !editingPaymentId
     ? multiProjectionTotal
     : Number(paymentForm.amount || 0);
   const selectedProjectionEditableRemaining = useMemo(() => {
@@ -1052,28 +1070,21 @@ export default function InvoiceDetail({
         selectedPaymentProjection.amount ??
         0,
     );
+    const currentProjectionIndex = Number(currentEditingPayment?.projectionIndex || 0);
+    const selectedProjectionIndex = getInvoiceProjectionIndex(selectedPaymentProjection);
     const editingMatchesProjection =
-      currentEditingPayment &&
-      (String(currentEditingPayment.projectionId || "") ===
-        String(selectedPaymentProjection._id || "") ||
-        (Number(currentEditingPayment.projectionIndex || 0) > 0 &&
-          Number(currentEditingPayment.projectionIndex) ===
-            Number(
-              selectedPaymentProjection.projectionIndex ||
-                (invoice?.projections || []).findIndex(
-                  (projection) =>
-                    String(projection._id) ===
-                    String(selectedPaymentProjection._id),
-                ) +
-                  1,
-            )));
+      Boolean(currentEditingPayment) &&
+      (currentProjectionIndex > 0
+        ? currentProjectionIndex === selectedProjectionIndex
+        : String(currentEditingPayment.projectionId || "") ===
+          String(selectedPaymentProjection._id || ""));
 
     if (editingMatchesProjection) {
       remaining += Number(currentEditingPayment.amount || 0);
     }
 
     return remaining;
-  }, [currentEditingPayment, invoice, selectedPaymentProjection]);
+  }, [currentEditingPayment, getInvoiceProjectionIndex, selectedPaymentProjection]);
   const splitUsedAmount = paymentSplits.reduce(
     (sum, split) => sum + Number(split.amount || 0),
     0,
@@ -1106,7 +1117,7 @@ export default function InvoiceDetail({
     setExistingPaymentAttachment(null);
     setPaymentSplitMode(false);
     setEditingPaymentId("");
-    setSelectedProjectionIds([]);
+    setSelectedProjectionIndexes([]);
   };
 
   const switchDetailTab = (tabName) => {
@@ -1153,11 +1164,7 @@ export default function InvoiceDetail({
       };
     }
 
-    const projectionIndex =
-      projection.projectionIndex ||
-      (invoice?.projections || []).findIndex(
-        (item) => String(item._id) === String(projection._id),
-      ) + 1;
+    const projectionIndex = getInvoiceProjectionIndex(projection);
     const remainingAmount = Number(
       projection.remainingAmount ?? projection.amount ?? 0,
     );
@@ -1196,6 +1203,7 @@ export default function InvoiceDetail({
     setExistingPaymentAttachment(null);
     setPaymentSplitMode(false);
     setEditingPaymentId("");
+    setSelectedProjectionIndexes([]);
     setAddingPayment(true);
     switchDetailTab("payment");
   };
@@ -1245,14 +1253,16 @@ export default function InvoiceDetail({
     );
     setPaymentSplitMode(Boolean(payment.isSplit));
     setEditingPaymentId(payment._id || "");
+    setSelectedProjectionIndexes([]);
     setAddingPayment(true);
     switchDetailTab("payment");
   };
 
-  const selectPaymentProjection = (projectionId) => {
-    const projection = (invoice?.projections || []).find(
-      (item) => String(item._id) === String(projectionId),
-    );
+  const selectPaymentProjection = (projectionIndexValue) => {
+    const projectionIndex = Number(projectionIndexValue);
+    const projection = Number.isInteger(projectionIndex)
+      ? (invoice?.projections || [])[projectionIndex - 1]
+      : null;
 
     setPaymentForm((prev) => {
       const patch = buildProjectionPaymentPatch(projection || null);
@@ -1271,12 +1281,13 @@ export default function InvoiceDetail({
     });
   };
 
-  const toggleProjectionSelection = (projectionId) => {
-    const exists = selectedProjectionIds.some((id) => String(id) === String(projectionId));
+  const toggleProjectionSelection = (projectionIndexValue) => {
+    const projectionIndex = Number(projectionIndexValue);
+    const exists = selectedProjectionIndexes.includes(projectionIndex);
     const next = exists
-      ? selectedProjectionIds.filter((id) => String(id) !== String(projectionId))
-      : [...selectedProjectionIds, projectionId];
-    setSelectedProjectionIds(next);
+      ? selectedProjectionIndexes.filter((index) => index !== projectionIndex)
+      : [...selectedProjectionIndexes, projectionIndex];
+    setSelectedProjectionIndexes(next);
     // Sync single-projection form fields when exactly 1 selected
     if (next.length === 1) {
       selectPaymentProjection(next[0]);
@@ -1487,7 +1498,7 @@ export default function InvoiceDetail({
   const submitPayment = async () => {
     setError("");
     const isMultiProjection =
-      !editingPaymentId && selectedProjectionIds.length > 1;
+      !editingPaymentId && selectedProjectionIndexes.length > 1;
     const amount = Number(paymentForm.amount || 0);
 
     if (isMultiProjection) {
@@ -1529,7 +1540,11 @@ export default function InvoiceDetail({
         toast.error("Amount tidak valid");
         return;
       }
-      if ((invoice?.projections || []).length && !paymentForm.projectionId) {
+      if (
+        (invoice?.projections || []).length &&
+        !paymentForm.projectionId &&
+        !paymentForm.projectionIndex
+      ) {
         toast.error("Pilih cicilan/proyeksi pembayaran");
         return;
       }
@@ -1593,7 +1608,7 @@ export default function InvoiceDetail({
       payload.append("notes", paymentForm.notes || "");
 
       if (isMultiProjection) {
-        payload.append("projectionIds", JSON.stringify(selectedProjectionIds));
+        payload.append("projectionIndexes", JSON.stringify(selectedProjectionIndexes));
         if (paymentSplitMode) {
           payload.append(
             "splits",
@@ -1612,9 +1627,11 @@ export default function InvoiceDetail({
         }
       } else {
         payload.append("amount", String(amount));
+        if (paymentForm.projectionIndex) {
+          payload.append("projectionIndex", paymentForm.projectionIndex || "");
+        }
         if (paymentForm.projectionId) {
           payload.append("projectionId", paymentForm.projectionId);
-          payload.append("projectionIndex", paymentForm.projectionIndex || "");
         }
 
         if (paymentSplitMode) {
@@ -1648,7 +1665,7 @@ export default function InvoiceDetail({
         editingPaymentId
           ? "Payment updated"
           : isMultiProjection
-            ? `${selectedProjectionIds.length} cicilan dibayar — 1 payment ${formatMoney(
+            ? `${selectedProjectionIndexes.length} cicilan dibayar — 1 payment ${formatMoney(
                 multiProjectionTotal,
                 invoice.currency,
               )}`
@@ -2970,7 +2987,7 @@ export default function InvoiceDetail({
                             {editingPaymentId ? (
                               <>
                                 <PaymentSearchSelect
-                                  value={paymentForm.projectionId}
+                                  value={paymentForm.projectionIndex}
                                   options={projectionOptions}
                                   placeholder="Search cicilan/proyeksi..."
                                   emptyText="Tidak ada cicilan yang masih punya sisa."
@@ -3003,14 +3020,12 @@ export default function InvoiceDetail({
                             ) : (
                               <div style={{ display: "flex", flexDirection: "column", gap: "6px" }}>
                                 {outstandingProjections.map((projection, index) => {
-                                  const projectionIndex = projection.projectionIndex || index + 1;
-                                  const isSelected = selectedProjectionIds.some(
-                                    (id) => String(id) === String(projection._id),
-                                  );
+                                  const projectionIndex = getInvoiceProjectionIndex(projection) || index + 1;
+                                  const isSelected = selectedProjectionIndexes.includes(projectionIndex);
                                   const remaining = Number(projection.remainingAmount ?? projection.amount ?? 0);
                                   return (
                                     <label
-                                      key={projection._id}
+                                      key={`projection-${projectionIndex}`}
                                       style={{
                                         display: "flex",
                                         alignItems: "center",
@@ -3025,7 +3040,7 @@ export default function InvoiceDetail({
                                       <input
                                         type="checkbox"
                                         checked={isSelected}
-                                        onChange={() => toggleProjectionSelection(projection._id)}
+                                        onChange={() => toggleProjectionSelection(projectionIndex)}
                                         style={{ width: "16px", height: "16px" }}
                                       />
                                       <span style={{ flex: 1 }}>
@@ -3041,10 +3056,10 @@ export default function InvoiceDetail({
                                     </label>
                                   );
                                 })}
-                                {selectedProjectionIds.length > 1 ? (
+                                {selectedProjectionIndexes.length > 1 ? (
                                   <div className="inv-payment-target-hint">
                                     <strong>
-                                      {selectedProjectionIds.length} cicilan dipilih
+                                      {selectedProjectionIndexes.length} cicilan dipilih
                                     </strong>
                                     <span>
                                       Total {formatMoney(multiProjectionTotal, invoice.currency)}
@@ -3084,7 +3099,7 @@ export default function InvoiceDetail({
                             }
                           />
                         </div>
-                        {selectedProjectionIds.length > 1 && !editingPaymentId ? (
+                        {selectedProjectionIndexes.length > 1 && !editingPaymentId ? (
                           <div className="inv-grid-6">
                             <label className="inv-label">
                               Amount ({invoice.currency || "IDR"})

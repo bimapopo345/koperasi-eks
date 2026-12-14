@@ -78,45 +78,85 @@ const getPaymentKey = (payment) => {
   ].join("|");
 };
 
+const getBreakdownProjectionIndex = (row, projections) => {
+  const rowId = asId(row?.projectionId);
+  const rowIndex = Number(row?.projectionIndex || 0);
+  if (!rowId) {
+    return Number.isInteger(rowIndex) && rowIndex > 0 ? rowIndex : null;
+  }
+
+  const matchingIndexes = (projections || []).flatMap((projection, offset) =>
+    asId(projection?._id) === rowId ? [offset + 1] : [],
+  );
+  if (matchingIndexes.length === 1) return matchingIndexes[0];
+  if (matchingIndexes.length > 1 && matchingIndexes.includes(rowIndex)) {
+    return rowIndex;
+  }
+  return null;
+};
+
 const getPaymentMarkerIndexes = (payment, projections) => {
   const coveredIds = asArray(payment?.coveredProjectionIds)
     .map(asId)
     .filter(Boolean);
   const breakdown = asArray(payment?.coveredProjectionBreakdown);
-  const indexes = [];
-
-  projections.forEach((projection, projectionOffset) => {
-    const projectionId = asId(projection?._id);
-    const projectionIndex = projectionOffset + 1;
-    const coveredById = coveredIds.includes(projectionId);
-    const coveredByBreakdown = breakdown.some(
-      (row) =>
-        (asId(row?.projectionId) && asId(row?.projectionId) === projectionId) ||
-        (Number(row?.projectionIndex) || 0) === projectionIndex,
-    );
-
-    if (coveredById || coveredByBreakdown) indexes.push(projectionIndex);
+  const paymentIndex = Number(payment?.projectionIndex || 0);
+  const idIndexes = new Map();
+  projections.forEach((projection, offset) => {
+    const id = asId(projection?._id);
+    if (!id) return;
+    const matches = idIndexes.get(id) || [];
+    matches.push(offset + 1);
+    idIndexes.set(id, matches);
   });
+  const indexes = [];
+  const addUnambiguousId = (id) => {
+    const matches = idIndexes.get(asId(id)) || [];
+    if (matches.length === 1) indexes.push(matches[0]);
+    else if (matches.includes(paymentIndex)) indexes.push(paymentIndex);
+  };
 
-  return uniqueNumbers(indexes);
+  if (breakdown.length) {
+    breakdown.forEach((row) => {
+      const projectionIndex = getBreakdownProjectionIndex(row, projections);
+      if (projectionIndex) indexes.push(projectionIndex);
+    });
+    return uniqueNumbers(indexes);
+  }
+
+  const ids = coveredIds.length
+    ? coveredIds
+    : payment?.projectionId
+      ? [asId(payment.projectionId)]
+      : [];
+  if (ids.length) {
+    ids.forEach(addUnambiguousId);
+    return uniqueNumbers(indexes);
+  }
+
+  return Number.isInteger(paymentIndex) && paymentIndex > 0
+    ? [paymentIndex]
+    : [];
 };
 
 const hasMultipleProjectionMarkers = (payment) =>
   asArray(payment?.coveredProjectionIds).length > 1 ||
   asArray(payment?.coveredProjectionBreakdown).length > 1;
 
-const getPaymentContributionAmount = (payment, projection, projectionIndex) => {
+const getPaymentContributionAmount = (
+  payment,
+  projectionIndex,
+  projections,
+) => {
   const breakdown = asArray(payment?.coveredProjectionBreakdown);
-  const projectionId = asId(projection?._id);
-  const row = breakdown.find(
-    (item) =>
-      (asId(item?.projectionId) &&
-        asId(item?.projectionId) === projectionId) ||
-      (Number(item?.projectionIndex) || 0) === Number(projectionIndex),
-  );
-
-  if (row && Number.isFinite(Number(row.amount))) {
-    return Number(row.amount);
+  if (breakdown.length) {
+    return breakdown
+      .filter(
+        (item) =>
+          getBreakdownProjectionIndex(item, projections) ===
+          Number(projectionIndex),
+      )
+      .reduce((sum, item) => sum + Number(item?.amount || 0), 0);
   }
 
   return Number(payment?.amount || 0);
@@ -146,7 +186,7 @@ export const buildLinkedPaymentDisplayRows = (projections = [], options = {}) =>
 
     realizations.forEach((payment, projectionRowIndex) => {
       rows.push({
-        key: `${asId(projection?._id) || projectionOffset}:${
+        key: `${projectionOffset + 1}:${asId(projection?._id) || "projection"}:${
           getPaymentKey(payment) || "empty"
         }:${projectionRowIndex}`,
         projection,
@@ -214,8 +254,8 @@ export const buildLinkedPaymentDisplayRows = (projections = [], options = {}) =>
           kind: "expanded",
           amount: getPaymentContributionAmount(
             row.payment,
-            row.projection,
             row.projectionIndex,
+            safeProjections,
           ),
           label,
           toggleAnchor: occurrenceOffset === 0,

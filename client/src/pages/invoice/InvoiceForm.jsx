@@ -1444,7 +1444,7 @@ export default function InvoiceForm() {
                   </thead>
                   <tbody>
                     {projections.map((projection, index) => (
-                      <tr key={projection._id || `projection-${index}`}>
+                      <tr key={`projection-${index + 1}-${projection._id || "new"}`}>
                         <td>
                           <select
                             className="inv-select"
