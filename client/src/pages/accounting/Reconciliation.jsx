@@ -1,4 +1,5 @@
 import { useState, useEffect, useCallback, useRef } from "react";
+import { useSearchParams } from "react-router-dom";
 import toast from "react-hot-toast";
 import {
   getReconciliation,
@@ -14,8 +15,9 @@ import {
 } from "../../api/accountingApi";
 
 export default function ReconciliationPage() {
+  const [searchParams] = useSearchParams();
   const [assetsAccounts, setAssetsAccounts] = useState({});
-  const [selectedAccountId, setSelectedAccountId] = useState("");
+  const [selectedAccountId, setSelectedAccountId] = useState(() => searchParams.get("accountId") || "");
   const [reconData, setReconData] = useState(null);
   const [loading, setLoading] = useState(false);
 
