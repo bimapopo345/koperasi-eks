@@ -57,6 +57,7 @@ const Dashboard = () => {
     activeSavingsCount: 0,
     recentTransactions: [],
     monthlyStats: [],
+    monthlyStatsSummary: {},
     // Loan statistics
     totalLoanProducts: 0,
     totalActiveLoans: 0,
@@ -84,6 +85,7 @@ const Dashboard = () => {
             activeSavingsCount: response.data.data.activeSavingsCount || 0,
             recentTransactions: response.data.data.recentTransactions,
             monthlyStats: response.data.data.monthlyStats || [],
+            monthlyStatsSummary: response.data.data.monthlyStatsSummary || {},
             // Loan statistics
             totalLoanProducts: response.data.data.totalLoanProducts || 0,
             totalActiveLoans: response.data.data.totalActiveLoans || 0,
@@ -295,7 +297,7 @@ const Dashboard = () => {
         <h3 className="text-sm font-semibold uppercase tracking-wider text-slate-500 mb-4">
           Statistik Bulanan
         </h3>
-        <SavingsChart data={stats.monthlyStats} />
+        <SavingsChart data={stats.monthlyStats} summary={stats.monthlyStatsSummary} />
       </section>
     </div>
   );

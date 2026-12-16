@@ -5,33 +5,29 @@ import { LoanProduct } from "../../models/loanProduct.model.js";
 import { Loan } from "../../models/loan.model.js";
 import { LoanPayment } from "../../models/loanPayment.model.js";
 import { Member } from "../../models/member.model.js";
-import { SavingsWithdrawal } from "../../models/savingsWithdrawal.model.js";
 import { asyncHandler } from "../../utils/asyncHandler.js";
 import { calculateDashboardSavingsTotal } from "../../utils/dashboardSavingsTotal.js";
+import { loadSavingsWithdrawalMonthlyReport } from "../../services/savingsWithdrawalMonthlyReport.service.js";
+
+function getJakartaYear(date = new Date()) {
+  const year = new Intl.DateTimeFormat("en-US", {
+    timeZone: "Asia/Jakarta",
+    year: "numeric",
+  }).formatToParts(date).find((part) => part.type === "year")?.value;
+  return Number(year);
+}
 
 const getDashboardStats = asyncHandler(async (req, res) => {
   try {
     // Get total members count
-    const totalMembers = await Member.countDocuments();
-    const [withdrawalSummary, savingsSummary, paidClosureSummary] = await Promise.all([
-      SavingsWithdrawal.aggregate([
-        { $match: { status: { $in: ["submitted", "reviewing", "approved", "waiting_payment"] } } },
-        { $group: { _id: null, count: { $sum: 1 }, amount: { $sum: "$netAmount" } } },
-      ]),
-      Savings.aggregate([
-        {
-          $match: {
-            type: { $in: ["Setoran", "Penarikan"] },
-            status: "Approved",
-          },
-        },
-        { $group: { _id: "$type", totalAmount: { $sum: "$amount" } } },
-      ]),
-      SavingsWithdrawal.aggregate([
-        { $match: { status: "paid" } },
-        { $group: { _id: null, grossAmount: { $sum: "$grossAmount" } } },
-      ]),
+    const now = new Date();
+    const [totalMembers, savingsWithdrawalData] = await Promise.all([
+      Member.countDocuments(),
+      loadSavingsWithdrawalMonthlyReport(getJakartaYear(now), now),
     ]);
+    const withdrawalSummary = savingsWithdrawalData.withdrawalSummary;
+    const savingsSummary = savingsWithdrawalData.savingsSummary;
+    const paidClosureSummary = savingsWithdrawalData.paidClosureSummary;
     const openSavingsWithdrawals = withdrawalSummary[0]?.count || 0;
     const openSavingsWithdrawalAmount = withdrawalSummary[0]?.amount || 0;
 
@@ -194,67 +190,15 @@ const getDashboardStats = asyncHandler(async (req, res) => {
       .select("amount savingsDate type memberId description");
 
     // Get monthly statistics for chart
-    const monthlyStats = await Savings.aggregate([
-      {
-        $match: {
-          status: "Approved",
-        },
-      },
-      {
-        $group: {
-          _id: {
-            year: { $year: "$savingsDate" },
-            month: { $month: "$savingsDate" },
-          },
-          deposits: {
-            $sum: {
-              $cond: [{ $eq: ["$type", "Setoran"] }, "$amount", 0],
-            },
-          },
-          withdrawals: {
-            $sum: {
-              $cond: [{ $eq: ["$type", "Penarikan"] }, "$amount", 0],
-            },
-          },
-        },
-      },
-      {
-        $sort: { "_id.year": 1, "_id.month": 1 },
-      },
-      {
-        $limit: 6,
-      },
-      {
-        $project: {
-          month: {
-            $let: {
-              vars: {
-                months: [
-                  "",
-                  "Jan",
-                  "Feb",
-                  "Mar",
-                  "Apr",
-                  "Mei",
-                  "Jun",
-                  "Jul",
-                  "Agu",
-                  "Sep",
-                  "Okt",
-                  "Nov",
-                  "Des",
-                ],
-              },
-              in: {
-                $arrayElemAt: ["$$months", "$_id.month"],
-              },
-            },
-          },
-          deposits: 1,
-          withdrawals: 1,
-        },
-      },
-    ]);
+    const monthlyStats = savingsWithdrawalData.report.months.map((month) => ({
+      month: month.label.slice(0, 3),
+      label: `${month.label} ${month.year}`,
+      year: month.year,
+      deposits: month.deposits,
+      withdrawals: month.grossWithdrawals,
+      openingSavingsBalance: month.openingSavingsBalance,
+      withdrawalRate: month.withdrawalRate,
+    }));
 
     // Format transactions for frontend
     const formattedTransactions = recentTransactions.map((transaction) => ({
@@ -280,6 +224,7 @@ const getDashboardStats = asyncHandler(async (req, res) => {
         activeSavingsCount,
         recentTransactions: formattedTransactions,
         monthlyStats,
+        monthlyStatsSummary: savingsWithdrawalData.report.summary,
         // Loan statistics
         totalLoanProducts,
         totalActiveLoans,
