@@ -1244,6 +1244,8 @@ const Reports = () => {
     const start = (currentPage - 1) * ITEMS_PER_PAGE;
     return activeRows.slice(start, start + ITEMS_PER_PAGE);
   }, [activeRows, currentPage]);
+  const pageRangeStart = activeRows.length ? (currentPage - 1) * ITEMS_PER_PAGE + 1 : 0;
+  const pageRangeEnd = Math.min(currentPage * ITEMS_PER_PAGE, activeRows.length);
 
   const rangeLabel = useMemo(() => getRangeLabel(dateFrom, dateTo), [dateFrom, dateTo]);
 
@@ -1877,13 +1879,42 @@ const Reports = () => {
             </h2>
           </div>
           <div className="flex flex-wrap items-center gap-3">
+            {totalPages > 1 ? (
+              <div className="flex items-center gap-1 rounded-full border border-slate-200 bg-white px-1.5 py-1">
+                <button
+                  type="button"
+                  onClick={() => setCurrentPage((page) => Math.max(1, page - 1))}
+                  disabled={currentPage === 1}
+                  aria-label="Halaman sebelumnya"
+                  title="Halaman sebelumnya"
+                  className="inline-flex h-8 w-8 items-center justify-center rounded-full text-slate-600 transition hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-40"
+                >
+                  &#8592;
+                </button>
+                <span className="whitespace-nowrap px-1 text-xs font-semibold text-slate-700">
+                  {pageRangeStart}–{pageRangeEnd} / {compactNumberFormatter.format(activeRows.length)}
+                  <span className="ml-1 text-slate-400">({currentPage}/{totalPages})</span>
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setCurrentPage((page) => Math.min(totalPages, page + 1))}
+                  disabled={currentPage === totalPages}
+                  aria-label="Halaman berikutnya"
+                  title="Halaman berikutnya"
+                  className="inline-flex h-8 w-8 items-center justify-center rounded-full text-slate-600 transition hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-40"
+                >
+                  &#8594;
+                </button>
+              </div>
+            ) : null}
             <div className="flex items-center gap-2">
               <button
                 type="button"
                 onClick={() => scrollTable(-1)}
                 disabled={!canScrollLeft}
                 className="inline-flex h-10 w-10 items-center justify-center rounded-full border border-slate-200 text-slate-600 transition hover:border-slate-300 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-40"
-                title="Scroll kiri"
+                title="Geser tabel ke kiri"
+                aria-label="Geser tabel ke kiri"
               >
                 &#8592;
               </button>
@@ -1892,7 +1923,8 @@ const Reports = () => {
                 onClick={() => scrollTable(1)}
                 disabled={!canScrollRight}
                 className="inline-flex h-10 w-10 items-center justify-center rounded-full border border-slate-200 text-slate-600 transition hover:border-slate-300 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-40"
-                title="Scroll kanan"
+                title="Geser tabel ke kanan"
+                aria-label="Geser tabel ke kanan"
               >
                 &#8594;
               </button>
