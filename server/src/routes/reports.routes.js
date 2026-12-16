@@ -15,6 +15,9 @@ import {
 import {
   getInvoiceProjectionReport,
 } from "../controllers/admin/invoiceProjectionReport.controller.js";
+import {
+  getSavingsWithdrawalMonthlyReport,
+} from "../controllers/admin/savingsWithdrawalReport.controller.js";
 import { requireFeaturePermission } from "../middlewares/permission.middleware.js";
 
 const router = express.Router();
@@ -37,6 +40,13 @@ router.get("/account-transactions/export-csv", exportAccountTransactionsCsv);
 
 // Aged Receivables
 router.get("/aged-receivables", getAgedReceivables);
+
+// Monthly savings withdrawal pattern
+router.get(
+  "/savings-withdrawals",
+  requireFeaturePermission("reports", "view"),
+  getSavingsWithdrawalMonthlyReport,
+);
 
 // Invoice payment projections
 router.get(
