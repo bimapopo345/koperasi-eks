@@ -5,6 +5,11 @@ import { AccountingTransaction } from "../../models/accountingTransaction.model.
 import { TransactionSplit } from "../../models/transactionSplit.model.js";
 import { JournalEntry } from "../../models/journalEntry.model.js";
 import { buildAccountBalanceSnapshot } from "../../utils/accountingReportMath.js";
+import {
+  excludePairedSavingsWithdrawalJournalLines,
+  findPairedSavingsWithdrawalJournalLines,
+  getBankAccountIds,
+} from "../../utils/pairedSavingsWithdrawalJournalLines.js";
 
 const MASTER_TYPES = ["Assets", "Liabilities", "Income", "Expenses", "Equity"];
 
@@ -169,14 +174,24 @@ async function loadCoaBalanceSnapshot(accounts, submenus, masters) {
     .lean(),
   accountIds.length
     ? JournalEntry.find({ "lines.accountId": { $in: accountIds } })
-      .select("_id lines._id lines.accountId lines.debit lines.credit")
+      .select("_id savingsWithdrawalId lines._id lines.accountId lines.debit lines.credit")
       .lean()
     : [],
   ]);
   const transactionIds = new Set(transactions.map((transaction) => String(transaction._id)));
   const splits = relatedSplits.filter((split) => transactionIds.has(String(split.transactionId)));
-
-  return buildAccountBalanceSnapshot({ accounts, submenus, masters, transactions, splits, journalEntries });
+  const pairedJournalLines = await findPairedSavingsWithdrawalJournalLines(
+    journalEntries,
+    getBankAccountIds(accounts, submenus, masters),
+  );
+  return buildAccountBalanceSnapshot({
+    accounts,
+    submenus,
+    masters,
+    transactions,
+    splits,
+    journalEntries: excludePairedSavingsWithdrawalJournalLines(journalEntries, pairedJournalLines),
+  });
 }
 
 function toAccountCodeSegment(segment) {
