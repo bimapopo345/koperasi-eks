@@ -9,7 +9,6 @@ import "jspdf-autotable";
 
 const ITEMS_PER_PAGE = 15;
 const SAVINGS_FILTERS = ["paid", "partial", "pending", "rejected", "unpaid"];
-const MEMBER_FILTERS = ["completed", "not_completed", "has_overdue", "has_partial", "all_paid"];
 const OVERPAY_THRESHOLD = 30_000;
 
 const STATUS_META = {
@@ -52,7 +51,7 @@ const MEMBER_STATUS_META = {
     dotClass: "bg-emerald-500",
   },
   overdue: {
-    label: "Overdue",
+    label: "Overdue Simpanan",
     badgeClass: "border border-rose-200 bg-rose-50 text-rose-700",
     dotClass: "bg-rose-500",
   },
@@ -458,7 +457,7 @@ const buildMembersExcelDocument = (rows, summary, rangeLabel) => {
         <table class="summary">
           <tr><td>Total Anggota</td><td>${escapeHtml(summary.totalMembers)}</td></tr>
           <tr><td>Lunas (TF)</td><td>${escapeHtml(summary.completedMembers)}</td></tr>
-          <tr><td>Overdue</td><td>${escapeHtml(summary.membersWithOverdue)}</td></tr>
+          <tr><td>Overdue Simpanan</td><td>${escapeHtml(summary.membersWithOverdue)}</td></tr>
           <tr><td>Partial</td><td>${escapeHtml(summary.membersWithPartial)}</td></tr>
         </table>
         <table class="report">
@@ -470,7 +469,7 @@ const buildMembersExcelDocument = (rows, summary, rangeLabel) => {
               <th>Total Bayar</th>
               <th>Total Wajib</th>
               <th>Progress</th>
-              <th>Overdue</th>
+              <th>Overdue Simpanan</th>
               <th>Partial</th>
               <th>Status</th>
             </tr>
@@ -672,6 +671,8 @@ const Reports = () => {
   const [filterProduct, setFilterProduct] = useState("all");
   const [searchTerm, setSearchTerm] = useState("");
   const [activeTab, setActiveTab] = useState("savings");
+  const [sortBy, setSortBy] = useState("date_desc");
+  const [showFilters, setShowFilters] = useState(false);
   const [currentPage, setCurrentPage] = useState(1);
   const [canScrollLeft, setCanScrollLeft] = useState(false);
   const [canScrollRight, setCanScrollRight] = useState(false);
@@ -737,7 +738,7 @@ const Reports = () => {
 
   useEffect(() => {
     setCurrentPage(1);
-  }, [dateFrom, dateTo, filterStatus, filterMember, filterProduct, searchTerm, activeTab]);
+  }, [dateFrom, dateTo, filterStatus, filterMember, filterProduct, searchTerm, activeTab, sortBy]);
 
   const normalizedSearchTerm = useMemo(() => searchTerm.trim().toLowerCase(), [searchTerm]);
 
@@ -1031,9 +1032,27 @@ const Reports = () => {
   ]);
 
   const transactionRows = useMemo(() => {
-    if (!SAVINGS_FILTERS.includes(filterStatus)) return transactionRowsBase;
-    return transactionRowsBase.filter((row) => row.statusKey === filterStatus);
-  }, [transactionRowsBase, filterStatus]);
+    const filteredRows = SAVINGS_FILTERS.includes(filterStatus)
+      ? transactionRowsBase.filter((row) => row.statusKey === filterStatus)
+      : transactionRowsBase;
+    const rows = [...filteredRows];
+    const compareNames = (first, second) =>
+      String(first.customerName || "").localeCompare(String(second.customerName || ""), "id-ID");
+
+    return rows.sort((first, second) => {
+      if (sortBy === "date_asc") return first.sortDate - second.sortDate || compareNames(first, second);
+      if (sortBy === "name_asc") return compareNames(first, second) || second.sortDate - first.sortDate;
+      if (sortBy === "projection_desc") {
+        return (Number(second.projectionAmount) || 0) - (Number(first.projectionAmount) || 0)
+          || compareNames(first, second);
+      }
+      if (sortBy === "difference_desc") {
+        return (Number(second.differenceAmount) || 0) - (Number(first.differenceAmount) || 0)
+          || compareNames(first, second);
+      }
+      return second.sortDate - first.sortDate || compareNames(first, second);
+    });
+  }, [transactionRowsBase, filterStatus, sortBy]);
 
   const reportSummary = useMemo(() => {
     const totalProjection = transactionRows.reduce((sum, row) => sum + row.projectionAmount, 0);
@@ -1128,23 +1147,41 @@ const Reports = () => {
   }, [reportMembers, savingsByMember, productLookup, filterMember, filterProduct, normalizedSearchTerm]);
 
   const memberStatusRows = useMemo(() => {
+    let filteredRows = memberBaseRows;
     if (filterStatus === "completed") {
-      return memberBaseRows.filter((row) => row.statusKey === "completed");
+      filteredRows = memberBaseRows.filter((row) => row.statusKey === "completed");
+    } else if (filterStatus === "not_completed") {
+      filteredRows = memberBaseRows.filter((row) => row.statusKey !== "completed");
+    } else if (filterStatus === "has_overdue") {
+      filteredRows = memberBaseRows.filter((row) => row.overduePeriods > 0);
+    } else if (filterStatus === "has_partial") {
+      filteredRows = memberBaseRows.filter((row) => row.partialPeriods > 0);
+    } else if (filterStatus === "all_paid") {
+      filteredRows = memberBaseRows.filter((row) => row.statusKey === "all_paid");
     }
-    if (filterStatus === "not_completed") {
-      return memberBaseRows.filter((row) => row.statusKey !== "completed");
-    }
-    if (filterStatus === "has_overdue") {
-      return memberBaseRows.filter((row) => row.overduePeriods > 0);
-    }
-    if (filterStatus === "has_partial") {
-      return memberBaseRows.filter((row) => row.partialPeriods > 0);
-    }
-    if (filterStatus === "all_paid") {
-      return memberBaseRows.filter((row) => row.statusKey === "all_paid");
-    }
-    return memberBaseRows;
-  }, [memberBaseRows, filterStatus]);
+
+    const compareNames = (first, second) => String(first.name || "").localeCompare(String(second.name || ""), "id-ID");
+    return [...filteredRows].sort((first, second) => {
+      if (sortBy === "name_desc") return compareNames(second, first);
+      if (sortBy === "overdue_desc") {
+        return (Number(second.overduePeriods) || 0) - (Number(first.overduePeriods) || 0)
+          || compareNames(first, second);
+      }
+      if (sortBy === "partial_desc") {
+        return (Number(second.partialPeriods) || 0) - (Number(first.partialPeriods) || 0)
+          || compareNames(first, second);
+      }
+      if (sortBy === "progress_desc") {
+        return (Number(second.progressPercent) || 0) - (Number(first.progressPercent) || 0)
+          || compareNames(first, second);
+      }
+      if (sortBy === "paid_desc") {
+        return (Number(second.totalPaid) || 0) - (Number(first.totalPaid) || 0)
+          || compareNames(first, second);
+      }
+      return compareNames(first, second);
+    });
+  }, [memberBaseRows, filterStatus, sortBy]);
 
   const savingsTabMemberCount = useMemo(() => {
     return transactionRowsBase.length;
@@ -1271,7 +1308,7 @@ const Reports = () => {
         : [
             ["Total Anggota", compactNumberFormatter.format(memberStatusRows.length)],
             ["Lunas (TF)", compactNumberFormatter.format(dashboardStats.completedMembers)],
-            ["Overdue", compactNumberFormatter.format(dashboardStats.membersWithOverdue)],
+            ["Overdue Simpanan", compactNumberFormatter.format(dashboardStats.membersWithOverdue)],
             ["Partial", compactNumberFormatter.format(dashboardStats.membersWithPartial)],
           ];
 
@@ -1326,7 +1363,7 @@ const Reports = () => {
           "Total Bayar",
           "Total Wajib",
           "Progress",
-          "Overdue",
+          "Overdue Simpanan",
           "Partial",
           "Status",
         ]],
@@ -1380,10 +1417,17 @@ const Reports = () => {
     setFilterProduct("all");
     setSearchTerm("");
     setActiveTab("savings");
+    setSortBy("date_desc");
+    setShowFilters(false);
     setCurrentPage(1);
   };
 
   const switchTab = (nextTab, nextStatus = "all") => {
+    if (nextTab === "members" && nextStatus === "has_overdue") {
+      setSortBy("overdue_desc");
+    } else if (nextTab !== activeTab) {
+      setSortBy(nextTab === "savings" ? "date_desc" : "name_asc");
+    }
     setActiveTab(nextTab);
     setFilterStatus(nextStatus);
     setCurrentPage(1);
@@ -1394,6 +1438,32 @@ const Reports = () => {
     if (!element) return;
     element.scrollBy({ left: direction * 320, behavior: "smooth" });
   };
+
+  const defaultDateFrom = format(startOfMonth(new Date()), "yyyy-MM-dd");
+  const defaultDateTo = format(endOfMonth(new Date()), "yyyy-MM-dd");
+  const activeFilterCount = [
+    dateFrom !== defaultDateFrom || dateTo !== defaultDateTo,
+    filterStatus !== "all",
+    filterMember !== "all",
+    filterProduct !== "all",
+    Boolean(normalizedSearchTerm),
+  ].filter(Boolean).length;
+  const sortOptions = activeTab === "savings"
+    ? [
+      { value: "date_desc", label: "Tanggal terbaru" },
+      { value: "date_asc", label: "Tanggal terlama" },
+      { value: "name_asc", label: "Nama anggota A–Z" },
+      { value: "projection_desc", label: "Proyeksi terbesar" },
+      { value: "difference_desc", label: "Selisih terbesar" },
+    ]
+    : [
+      { value: "name_asc", label: "Nama anggota A–Z" },
+      { value: "name_desc", label: "Nama anggota Z–A" },
+      { value: "overdue_desc", label: "Overdue simpanan terbanyak" },
+      { value: "partial_desc", label: "Partial terbanyak" },
+      { value: "progress_desc", label: "Progress tertinggi" },
+      { value: "paid_desc", label: "Total bayaran terbesar" },
+    ];
 
   if (loading) {
     return (
@@ -1411,12 +1481,37 @@ const Reports = () => {
   return (
     <div className="space-y-6 p-4 sm:p-6">
       <section className="rounded-[28px] border border-slate-200 bg-white p-5 shadow-[0_24px_60px_-48px_rgba(15,23,42,0.75)] sm:p-6">
-        <div className="mb-5 flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
-          <div>
-            <p className="text-xs font-semibold uppercase tracking-[0.2em] text-sky-600">
-              Filter Laporan
+        <div className="mb-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex flex-wrap items-center gap-3">
+            <button
+              type="button"
+              onClick={() => setShowFilters((open) => !open)}
+              aria-expanded={showFilters}
+              aria-controls="projection-savings-filters"
+              className={`inline-flex items-center gap-2 rounded-full px-4 py-2.5 text-sm font-semibold transition ${
+                showFilters || activeFilterCount
+                  ? "bg-sky-700 text-white shadow-sm hover:bg-sky-800"
+                  : "border border-slate-200 bg-white text-slate-700 hover:border-sky-300 hover:bg-sky-50"
+              }`}
+            >
+              <svg className="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true">
+                <path strokeLinecap="round" strokeLinejoin="round" d="M4 6h16M7 12h10m-7 6h4" />
+                <circle cx="8" cy="6" r="1.5" fill="currentColor" stroke="none" />
+                <circle cx="15" cy="12" r="1.5" fill="currentColor" stroke="none" />
+                <circle cx="12" cy="18" r="1.5" fill="currentColor" stroke="none" />
+              </svg>
+              Filter
+              {activeFilterCount > 0 ? (
+                <span className="inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-white/20 px-1.5 text-xs">
+                  {activeFilterCount}
+                </span>
+              ) : null}
+            </button>
+            <p className="text-sm text-slate-500">
+              {activeFilterCount > 0
+                ? `${activeFilterCount} filter aktif`
+                : `${formatShortDate(dateFrom)} – ${formatShortDate(dateTo)}`}
             </p>
-            <h2 className="mt-1 text-xl font-bold text-slate-900">Atur periode dan scope data</h2>
           </div>
           <div className="flex flex-wrap gap-2">
             <button
@@ -1445,107 +1540,113 @@ const Reports = () => {
           </div>
         </div>
 
-        <div className="grid gap-4 lg:grid-cols-4">
-          <label className="block">
-            <span className="mb-2 block text-sm font-medium text-slate-600">Tanggal Mulai</span>
-            <input
-              type="date"
-              value={dateFrom}
-              onChange={(event) => setDateFrom(event.target.value)}
-              className="w-full rounded-2xl border border-slate-200 bg-white px-4 py-3 text-sm text-slate-700 outline-none transition focus:border-sky-400 focus:ring-4 focus:ring-sky-100"
-            />
-          </label>
-          <label className="block">
-            <span className="mb-2 block text-sm font-medium text-slate-600">Tanggal Selesai</span>
-            <input
-              type="date"
-              value={dateTo}
-              onChange={(event) => setDateTo(event.target.value)}
-              className="w-full rounded-2xl border border-slate-200 bg-white px-4 py-3 text-sm text-slate-700 outline-none transition focus:border-sky-400 focus:ring-4 focus:ring-sky-100"
-            />
-          </label>
-          <label className="block">
-            <span className="mb-2 block text-sm font-medium text-slate-600">Status</span>
-            <select
-              value={filterStatus}
-              onChange={(event) => setFilterStatus(event.target.value)}
-              className="w-full rounded-2xl border border-slate-200 bg-white px-4 py-3 text-sm text-slate-700 outline-none transition focus:border-sky-400 focus:ring-4 focus:ring-sky-100"
-            >
-              <option value="all">Semua Status</option>
-              {activeTab === "savings" ? (
-                <>
-                  <option value="paid">Paid</option>
-                  <option value="partial">Partial</option>
-                  <option value="pending">Pending</option>
-                  <option value="rejected">Rejected</option>
-                  <option value="unpaid">Belum Bayar</option>
-                </>
-              ) : (
-                <>
-                  <option value="completed">Lunas (TF)</option>
-                  <option value="not_completed">Belum Lunas</option>
-                  <option value="has_overdue">Ada Overdue</option>
-                  <option value="has_partial">Ada Partial</option>
-                  <option value="all_paid">All Paid</option>
-                </>
-              )}
-            </select>
-          </label>
-          <label className="block">
-            <span className="mb-2 block text-sm font-medium text-slate-600">Anggota</span>
-            <select
-              value={filterMember}
-              onChange={(event) => setFilterMember(event.target.value)}
-              className="w-full rounded-2xl border border-slate-200 bg-white px-4 py-3 text-sm text-slate-700 outline-none transition focus:border-sky-400 focus:ring-4 focus:ring-sky-100"
-            >
-              <option value="all">Semua Anggota</option>
-              {reportMembers.map((member) => (
-                <option key={member._id} value={member._id}>
-                  {member.name}
-                </option>
-              ))}
-            </select>
-          </label>
-        </div>
-
-        <div className="mt-4 grid gap-4 lg:grid-cols-[1fr_1fr_280px]">
-          <label className="block">
-            <span className="mb-2 block text-sm font-medium text-slate-600">Produk Simpanan</span>
-            <select
-              value={filterProduct}
-              onChange={(event) => setFilterProduct(event.target.value)}
-              className="w-full rounded-2xl border border-slate-200 bg-white px-4 py-3 text-sm text-slate-700 outline-none transition focus:border-sky-400 focus:ring-4 focus:ring-sky-100"
-            >
-              <option value="all">Semua Produk</option>
-              {products.map((product) => (
-                <option key={product._id} value={product._id}>
-                  {product.title}
-                </option>
-              ))}
-            </select>
-          </label>
-
-          <label className="block">
-            <span className="mb-2 block text-sm font-medium text-slate-600">Cari Nama / UUID</span>
-            <input
-              type="text"
-              value={searchTerm}
-              onChange={(event) => setSearchTerm(event.target.value)}
-              placeholder="Cari nama anggota atau UUID..."
-              className="w-full rounded-2xl border border-slate-200 bg-white px-4 py-3 text-sm text-slate-700 outline-none transition focus:border-sky-400 focus:ring-4 focus:ring-sky-100"
-            />
-          </label>
-
-          <div className="rounded-[22px] border border-sky-100 bg-sky-50/80 px-4 py-4">
-            <p className="text-xs font-semibold uppercase tracking-[0.18em] text-sky-700">
-              Snapshot cepat
-            </p>
-            <p className="mt-2 text-sm leading-6 text-slate-600">
-              Filter akan langsung memperbarui kartu ringkasan, tab cepat, tabel, dan file export.
-              Anggota berstatus Draft atau Nonaktif tidak masuk proyeksi maupun hitungan laporan.
+        {showFilters ? (
+          <div id="projection-savings-filters" className="rounded-2xl border border-slate-200 bg-slate-50/80 p-4 sm:p-5">
+            <div className="mb-4 flex items-center justify-between gap-3">
+              <div>
+                <h2 className="font-semibold text-slate-900">Filter laporan</h2>
+                <p className="mt-1 text-xs text-slate-500">Filter langsung memperbarui ringkasan, tabel, dan ekspor.</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowFilters(false)}
+                className="rounded-full border border-slate-200 bg-white px-3 py-1.5 text-sm font-medium text-slate-600 hover:bg-slate-100"
+              >
+                Tutup
+              </button>
+            </div>
+            <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+              <label className="block">
+                <span className="mb-2 block text-sm font-medium text-slate-600">Tanggal Mulai</span>
+                <input
+                  type="date"
+                  value={dateFrom}
+                  onChange={(event) => setDateFrom(event.target.value)}
+                  className="w-full rounded-2xl border border-slate-200 bg-white px-4 py-3 text-sm text-slate-700 outline-none transition focus:border-sky-400 focus:ring-4 focus:ring-sky-100"
+                />
+              </label>
+              <label className="block">
+                <span className="mb-2 block text-sm font-medium text-slate-600">Tanggal Selesai</span>
+                <input
+                  type="date"
+                  value={dateTo}
+                  onChange={(event) => setDateTo(event.target.value)}
+                  className="w-full rounded-2xl border border-slate-200 bg-white px-4 py-3 text-sm text-slate-700 outline-none transition focus:border-sky-400 focus:ring-4 focus:ring-sky-100"
+                />
+              </label>
+              <label className="block">
+                <span className="mb-2 block text-sm font-medium text-slate-600">Status</span>
+                <select
+                  value={filterStatus}
+                  onChange={(event) => setFilterStatus(event.target.value)}
+                  className="w-full rounded-2xl border border-slate-200 bg-white px-4 py-3 text-sm text-slate-700 outline-none transition focus:border-sky-400 focus:ring-4 focus:ring-sky-100"
+                >
+                  <option value="all">Semua Status</option>
+                  {activeTab === "savings" ? (
+                    <>
+                      <option value="paid">Paid</option>
+                      <option value="partial">Partial</option>
+                      <option value="pending">Pending</option>
+                      <option value="rejected">Rejected</option>
+                      <option value="unpaid">Belum Bayar</option>
+                    </>
+                  ) : (
+                    <>
+                      <option value="completed">Lunas (TF)</option>
+                      <option value="not_completed">Belum Lunas</option>
+                      <option value="has_overdue">Overdue Simpanan</option>
+                      <option value="has_partial">Ada Partial</option>
+                      <option value="all_paid">All Paid</option>
+                    </>
+                  )}
+                </select>
+              </label>
+              <label className="block">
+                <span className="mb-2 block text-sm font-medium text-slate-600">Anggota</span>
+                <select
+                  value={filterMember}
+                  onChange={(event) => setFilterMember(event.target.value)}
+                  className="w-full rounded-2xl border border-slate-200 bg-white px-4 py-3 text-sm text-slate-700 outline-none transition focus:border-sky-400 focus:ring-4 focus:ring-sky-100"
+                >
+                  <option value="all">Semua Anggota</option>
+                  {reportMembers.map((member) => (
+                    <option key={member._id} value={member._id}>
+                      {member.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label className="block">
+                <span className="mb-2 block text-sm font-medium text-slate-600">Produk Simpanan</span>
+                <select
+                  value={filterProduct}
+                  onChange={(event) => setFilterProduct(event.target.value)}
+                  className="w-full rounded-2xl border border-slate-200 bg-white px-4 py-3 text-sm text-slate-700 outline-none transition focus:border-sky-400 focus:ring-4 focus:ring-sky-100"
+                >
+                  <option value="all">Semua Produk</option>
+                  {products.map((product) => (
+                    <option key={product._id} value={product._id}>
+                      {product.title}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label className="block sm:col-span-2">
+                <span className="mb-2 block text-sm font-medium text-slate-600">Cari Nama / UUID</span>
+                <input
+                  type="text"
+                  value={searchTerm}
+                  onChange={(event) => setSearchTerm(event.target.value)}
+                  placeholder="Cari nama anggota atau UUID..."
+                  className="w-full rounded-2xl border border-slate-200 bg-white px-4 py-3 text-sm text-slate-700 outline-none transition focus:border-sky-400 focus:ring-4 focus:ring-sky-100"
+                />
+              </label>
+            </div>
+            <p className="mt-4 text-xs leading-5 text-slate-500">
+              Overdue di laporan ini berarti periode setoran simpanan yang sudah jatuh tempo tetapi belum lunas, bukan tunggakan pinjaman.
             </p>
           </div>
-        </div>
+        ) : null}
 
         <div className="mt-5 grid gap-3 sm:grid-cols-2 xl:grid-cols-6">
           <MetricPill
@@ -1553,7 +1654,7 @@ const Reports = () => {
             value={compactNumberFormatter.format(memberMetrics.totalMembers)}
           />
           <MetricPill
-            label="Overdue anggota"
+            label="Overdue simpanan"
             value={compactNumberFormatter.format(memberMetrics.membersWithOverdue)}
           />
           <MetricPill
@@ -1575,7 +1676,8 @@ const Reports = () => {
           <button
             type="button"
             onClick={() => switchTab("members")}
-            className="rounded-2xl border border-slate-200 bg-white px-4 py-4 text-left transition hover:border-sky-200 hover:bg-sky-50"
+            className={`rounded-2xl border border-slate-200 bg-white px-4 py-4 text-left transition hover:border-sky-200 hover:bg-sky-50 ${activeTab === "members" && filterStatus === "all" ? "ring-2 ring-sky-300" : ""}`}
+            title="Tampilkan semua anggota"
           >
             <p className="text-xs text-slate-500">Total Anggota</p>
             <p className="mt-2 text-2xl font-bold text-slate-900">{dashboardStats.totalMembers}</p>
@@ -1583,7 +1685,8 @@ const Reports = () => {
           <button
             type="button"
             onClick={() => switchTab("members", "completed")}
-            className="rounded-2xl border border-emerald-100 bg-white px-4 py-4 text-left transition hover:border-emerald-200 hover:bg-emerald-50"
+            className={`rounded-2xl border border-emerald-100 bg-white px-4 py-4 text-left transition hover:border-emerald-200 hover:bg-emerald-50 ${activeTab === "members" && filterStatus === "completed" ? "ring-2 ring-emerald-300" : ""}`}
+            title="Tampilkan anggota yang sudah lunas"
           >
             <p className="text-xs text-slate-500">Lunas (TF)</p>
             <p className="mt-2 text-2xl font-bold text-emerald-600">
@@ -1593,7 +1696,8 @@ const Reports = () => {
           <button
             type="button"
             onClick={() => switchTab("savings")}
-            className="rounded-2xl border border-sky-100 bg-white px-4 py-4 text-left transition hover:border-sky-200 hover:bg-sky-50"
+            className={`rounded-2xl border border-sky-100 bg-white px-4 py-4 text-left transition hover:border-sky-200 hover:bg-sky-50 ${activeTab === "savings" && filterStatus === "all" ? "ring-2 ring-sky-300" : ""}`}
+            title="Tampilkan transaksi simpanan"
           >
             <p className="text-xs text-slate-500">Total Simpanan</p>
             <p className="mt-2 text-base font-bold text-sky-600">
@@ -1603,7 +1707,8 @@ const Reports = () => {
           <button
             type="button"
             onClick={() => switchTab("savings")}
-            className="rounded-2xl border border-violet-100 bg-white px-4 py-4 text-left transition hover:border-violet-200 hover:bg-violet-50"
+            className={`rounded-2xl border border-violet-100 bg-white px-4 py-4 text-left transition hover:border-violet-200 hover:bg-violet-50 ${activeTab === "savings" && filterStatus === "all" ? "ring-2 ring-violet-300" : ""}`}
+            title="Tampilkan transaksi simpanan"
           >
             <p className="text-xs text-slate-500">Saldo Bersih</p>
             <p className="mt-2 text-base font-bold text-violet-600">
@@ -1613,7 +1718,8 @@ const Reports = () => {
           <button
             type="button"
             onClick={() => switchTab("savings", "pending")}
-            className="rounded-2xl border border-amber-100 bg-white px-4 py-4 text-left transition hover:border-amber-200 hover:bg-amber-50"
+            className={`rounded-2xl border border-amber-100 bg-white px-4 py-4 text-left transition hover:border-amber-200 hover:bg-amber-50 ${activeTab === "savings" && filterStatus === "pending" ? "ring-2 ring-amber-300" : ""}`}
+            title="Filter transaksi simpanan berstatus pending"
           >
             <p className="text-xs text-slate-500">Pending</p>
             <p className="mt-2 text-2xl font-bold text-amber-600">
@@ -1623,7 +1729,8 @@ const Reports = () => {
           <button
             type="button"
             onClick={() => switchTab("members", "has_partial")}
-            className="rounded-2xl border border-orange-100 bg-white px-4 py-4 text-left transition hover:border-orange-200 hover:bg-orange-50"
+            className={`rounded-2xl border border-orange-100 bg-white px-4 py-4 text-left transition hover:border-orange-200 hover:bg-orange-50 ${activeTab === "members" && filterStatus === "has_partial" ? "ring-2 ring-orange-300" : ""}`}
+            title="Tampilkan anggota dengan setoran parsial"
           >
             <p className="text-xs text-slate-500">Partial (Bulan Ini)</p>
             <p className="mt-2 text-2xl font-bold text-orange-600">
@@ -1633,9 +1740,10 @@ const Reports = () => {
           <button
             type="button"
             onClick={() => switchTab("members", "has_overdue")}
-            className="rounded-2xl border border-rose-100 bg-white px-4 py-4 text-left transition hover:border-rose-200 hover:bg-rose-50"
+            className={`rounded-2xl border border-rose-100 bg-white px-4 py-4 text-left transition hover:border-rose-200 hover:bg-rose-50 ${activeTab === "members" && filterStatus === "has_overdue" ? "ring-2 ring-rose-300" : ""}`}
+            title="Tampilkan anggota yang memiliki setoran simpanan jatuh tempo dan belum lunas"
           >
-            <p className="text-xs text-slate-500">Overdue</p>
+            <p className="text-xs text-slate-500">Overdue Simpanan</p>
             <p className="mt-2 text-2xl font-bold text-rose-600">
               {dashboardStats.membersWithOverdue}
             </p>
@@ -1643,7 +1751,8 @@ const Reports = () => {
           <button
             type="button"
             onClick={() => switchTab("members", "all_paid")}
-            className="rounded-2xl border border-teal-100 bg-white px-4 py-4 text-left transition hover:border-teal-200 hover:bg-teal-50"
+            className={`rounded-2xl border border-teal-100 bg-white px-4 py-4 text-left transition hover:border-teal-200 hover:bg-teal-50 ${activeTab === "members" && filterStatus === "all_paid" ? "ring-2 ring-teal-300" : ""}`}
+            title="Tampilkan anggota yang sudah membayar seluruh kewajiban simpanan"
           >
             <p className="text-xs text-slate-500">All Paid</p>
             <p className="mt-2 text-2xl font-bold text-teal-600">
@@ -1652,73 +1761,44 @@ const Reports = () => {
           </button>
         </div>
 
-        <div className="mt-5 flex flex-wrap gap-3">
+        <div className="mt-5 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+          <div className="inline-flex w-fit rounded-full border border-slate-200 bg-slate-50 p-1">
           <button
             type="button"
             onClick={() => switchTab("savings")}
-            className={`rounded-full px-4 py-2.5 text-sm font-semibold transition ${
+            className={`rounded-full px-4 py-2 text-sm font-semibold transition ${
               activeTab === "savings" && filterStatus === "all"
-                ? "bg-slate-900 text-white"
-                : "border border-slate-200 bg-white text-slate-700 hover:border-slate-300 hover:bg-slate-50"
+                ? "bg-white text-sky-700 shadow-sm"
+                : "text-slate-600 hover:text-slate-900"
             }`}
           >
-            💰 Transaksi Simpanan ({savingsTabMemberCount})
+            Transaksi Simpanan ({savingsTabMemberCount})
           </button>
           <button
             type="button"
             onClick={() => switchTab("members")}
-            className={`rounded-full px-4 py-2.5 text-sm font-semibold transition ${
+            className={`rounded-full px-4 py-2 text-sm font-semibold transition ${
               activeTab === "members" && filterStatus === "all"
-                ? "bg-slate-900 text-white"
-                : "border border-slate-200 bg-white text-slate-700 hover:border-slate-300 hover:bg-slate-50"
+                ? "bg-white text-sky-700 shadow-sm"
+                : "text-slate-600 hover:text-slate-900"
             }`}
           >
-            👥 Status Anggota ({memberBaseRows.length})
+            Status Anggota ({memberBaseRows.length})
           </button>
-          <button
-            type="button"
-            onClick={() => switchTab("savings", "partial")}
-            className={`rounded-full px-4 py-2.5 text-sm font-semibold transition ${
-              activeTab === "savings" && filterStatus === "partial"
-                ? "bg-amber-500 text-white"
-                : "border border-amber-200 bg-white text-amber-700 hover:bg-amber-50"
-            }`}
-          >
-            🟠 Partial ({transactionOverview.partialCount})
-          </button>
-          <button
-            type="button"
-            onClick={() => switchTab("savings", "pending")}
-            className={`rounded-full px-4 py-2.5 text-sm font-semibold transition ${
-              activeTab === "savings" && filterStatus === "pending"
-                ? "bg-sky-500 text-white"
-                : "border border-sky-200 bg-white text-sky-700 hover:bg-sky-50"
-            }`}
-          >
-            ⏳ Pending ({transactionOverview.pendingCount})
-          </button>
-          <button
-            type="button"
-            onClick={() => switchTab("savings", "rejected")}
-            className={`rounded-full px-4 py-2.5 text-sm font-semibold transition ${
-              activeTab === "savings" && filterStatus === "rejected"
-                ? "bg-rose-500 text-white"
-                : "border border-rose-200 bg-white text-rose-700 hover:bg-rose-50"
-            }`}
-          >
-            ❌ Rejected ({transactionOverview.rejectedCount})
-          </button>
-          <button
-            type="button"
-            onClick={() => switchTab("savings", "unpaid")}
-            className={`rounded-full px-4 py-2.5 text-sm font-semibold transition ${
-              activeTab === "savings" && filterStatus === "unpaid"
-                ? "bg-slate-700 text-white"
-                : "border border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
-            }`}
-          >
-            📌 Belum Bayar ({transactionOverview.unpaidCount})
-          </button>
+          </div>
+          <label className="flex items-center gap-3 text-sm font-medium text-slate-600">
+            <span>Sort</span>
+            <select
+              value={sortBy}
+              onChange={(event) => setSortBy(event.target.value)}
+              className="min-w-[220px] rounded-full border border-slate-200 bg-white px-4 py-2.5 text-sm text-slate-700 outline-none transition focus:border-sky-400 focus:ring-4 focus:ring-sky-100"
+              aria-label="Urutkan data laporan"
+            >
+              {sortOptions.map((option) => (
+                <option key={option.value} value={option.value}>{option.label}</option>
+              ))}
+            </select>
+          </label>
         </div>
       </section>
 
@@ -1936,7 +2016,7 @@ const Reports = () => {
                   <th className="px-5 py-4 text-right font-semibold">Total Bayar</th>
                   <th className="px-5 py-4 text-right font-semibold">Total Wajib</th>
                   <th className="px-5 py-4 text-center font-semibold">Progress</th>
-                  <th className="px-5 py-4 text-center font-semibold">Overdue</th>
+                  <th className="px-5 py-4 text-center font-semibold">Overdue Simpanan</th>
                   <th className="px-5 py-4 text-center font-semibold">Partial</th>
                   <th className="px-5 py-4 text-center font-semibold">Status</th>
                 </tr>
