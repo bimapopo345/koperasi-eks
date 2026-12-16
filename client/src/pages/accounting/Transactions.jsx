@@ -877,6 +877,10 @@ export default function Transactions() {
         amount: parseFloat(s.amount) || 0,
         amountDisplay: formatNumber(parseFloat(s.amount) || 0),
         categoryId: s.categoryId || "", categoryType: s.categoryType || "account",
+        customerId: s.customerId?._id || s.customerId || "",
+        customerName: s.customerId?.name || "",
+        invoiceNumber: s.invoiceNumber || "",
+        showCustomerLink: !!(s.customerId || s.invoiceNumber),
       })));
       setIsSplitMode(true);
     } else {
@@ -936,6 +940,8 @@ export default function Transactions() {
           amount: parseFloat(s.amount) || 0,
           categoryId: s.categoryId,
           categoryType: s.categoryType,
+          customerId: s.customerId || "",
+          invoiceNumber: s.invoiceNumber || "",
         }));
       }
 
@@ -1019,8 +1025,8 @@ export default function Transactions() {
     setIsSplitMode(true);
     if (splits.length < 2) {
       setSplits([
-        { amount: 0, amountDisplay: "", categoryId: "", categoryType: "account" },
-        { amount: 0, amountDisplay: "", categoryId: "", categoryType: "account" },
+        { amount: 0, amountDisplay: "", categoryId: "", categoryType: "account", customerId: "", customerName: "", invoiceNumber: "", showCustomerLink: false },
+        { amount: 0, amountDisplay: "", categoryId: "", categoryType: "account", customerId: "", customerName: "", invoiceNumber: "", showCustomerLink: false },
       ]);
     }
   };
@@ -1031,13 +1037,22 @@ export default function Transactions() {
   };
 
   const addSplitItem = () => {
-    setSplits([...splits, { amount: 0, amountDisplay: "", categoryId: "", categoryType: "account" }]);
+    setSplits([...splits, {
+      amount: 0,
+      amountDisplay: "",
+      categoryId: "",
+      categoryType: "account",
+      customerId: "",
+      customerName: "",
+      invoiceNumber: "",
+      showCustomerLink: false,
+    }]);
   };
 
   const removeSplitItem = (idx) => {
     const updated = splits.filter((_, i) => i !== idx);
     if (updated.length < 2) {
-      updated.push({ amount: 0, amountDisplay: "", categoryId: "", categoryType: "account" });
+      updated.push({ amount: 0, amountDisplay: "", categoryId: "", categoryType: "account", customerId: "", customerName: "", invoiceNumber: "", showCustomerLink: false });
     }
     setSplits(updated);
   };
@@ -1055,6 +1070,24 @@ export default function Transactions() {
     const updated = [...splits];
     updated[idx] = { ...updated[idx], categoryType: type || "account", categoryId: id || "" };
     setSplits(updated);
+  };
+
+  const toggleSplitCustomerLink = (idx, enabled) => {
+    setSplits((prev) => prev.map((split, index) => index !== idx ? split : ({
+      ...split,
+      showCustomerLink: enabled,
+      ...(enabled ? {} : { customerId: "", customerName: "", invoiceNumber: "" }),
+    })));
+  };
+
+  const updateSplitCustomer = (idx, invoice) => {
+    setSplits((prev) => prev.map((split, index) => index !== idx ? split : ({
+      ...split,
+      customerId: invoice?.memberId || "",
+      customerName: invoice?.customerName || "",
+      invoiceNumber: invoice?.invoiceNumber || "",
+      showCustomerLink: true,
+    })));
   };
 
   const splitUsedAmount = splits.reduce((sum, s) => sum + (parseFloat(s.amount) || 0), 0);
@@ -1643,7 +1676,13 @@ export default function Transactions() {
                     ? txn.drilldownAmount
                     : txn.amount;
                   const displaySplitNames = visibleSplitCategories
-                    .map((split) => split.categoryName)
+                    .map((split) => {
+                      const customerName = split.customerId?.name || "";
+                      const customerInvoice = split.invoiceNumber
+                        ? `${split.invoiceNumber}${customerName ? ` — ${customerName}` : ""}`
+                        : customerName;
+                      return [split.categoryName, customerInvoice].filter(Boolean).join(" · ");
+                    })
                     .filter(Boolean)
                     .join(", ");
                   const journalRunningBalances = isJournalEntry && Array.isArray(txn.runningBalanceByAccount)
@@ -2096,7 +2135,9 @@ export default function Transactions() {
 
                 {/* Customer Section */}
                 <div>
-                  <label className="block text-sm font-semibold text-gray-700 mb-1.5">Customer / Invoice</label>
+                  <label className="block text-sm font-semibold text-gray-700 mb-1.5">
+                    Customer / Invoice{isSplitMode ? " (whole transaction)" : ""}
+                  </label>
                   <CustomerCombobox
                     invoiceNumber={form.invoiceNumber}
                     customerId={form.customerId}
@@ -2112,6 +2153,9 @@ export default function Transactions() {
                   {form.invoiceLocked ? (
                     <p className="mt-1 text-xs text-gray-500">This invoice link is managed by the payment record.</p>
                   ) : null}
+                  {isSplitMode && (
+                    <p className="mt-1 text-xs text-gray-500">To link a different customer or invoice to each category, add it on the relevant split below.</p>
+                  )}
                 </div>
 
                 {/* Sender Name */}
@@ -2149,7 +2193,7 @@ export default function Transactions() {
                         const currentVal = parseFloat(sp.amount) || 0;
                         const exceedsMax = currentVal > maxForThis;
                         return (
-                          <div key={idx} className="flex gap-2 items-start">
+                          <div key={idx} className="flex flex-wrap gap-2 items-start">
                             <div className="w-36 shrink-0">
                               <label className="block text-[11px] text-gray-500 mb-0.5">Amount {idx + 1}</label>
                               <div className="flex border border-gray-300 rounded-md overflow-hidden">
@@ -2174,6 +2218,29 @@ export default function Transactions() {
                                 <path d="M18 6L6 18M6 6l12 12" />
                               </svg>
                             </button>
+                            <div className="basis-full pl-1">
+                              <label className="inline-flex items-center gap-2 text-xs text-gray-600 cursor-pointer">
+                                <input
+                                  type="checkbox"
+                                  checked={!!sp.showCustomerLink}
+                                  disabled={form.invoiceLocked}
+                                  onChange={(e) => toggleSplitCustomerLink(idx, e.target.checked)}
+                                  className="w-3.5 h-3.5 rounded border-gray-300 text-pink-600 focus:ring-pink-500"
+                                />
+                                Add Customer / Invoice (optional)
+                              </label>
+                              {sp.showCustomerLink && (
+                                <div className="mt-1">
+                                  <CustomerCombobox
+                                    invoiceNumber={sp.invoiceNumber}
+                                    customerId={sp.customerId}
+                                    customerName={sp.customerName}
+                                    disabled={form.invoiceLocked}
+                                    onChange={(invoice) => updateSplitCustomer(idx, invoice)}
+                                  />
+                                </div>
+                              )}
+                            </div>
                           </div>
                         );
                       })}

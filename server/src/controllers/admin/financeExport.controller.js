@@ -196,6 +196,7 @@ function buildRowsForExport(transactions = [], splitMap = new Map(), categoryMap
           amount: normalizeMoney(txn.amount),
           customer_name: customerName,
           customer_uuid: customerUuid,
+          invoice_number: txn.invoiceNumber || "",
           vendor_name: vendorName,
           sales_tax: salesTax,
           reviewed: reviewedText,
@@ -206,6 +207,7 @@ function buildRowsForExport(transactions = [], splitMap = new Map(), categoryMap
         for (const split of splits) {
           const category = categoryMap.get(toIdString(split.categoryId)) || null;
           const amount = normalizeMoney(split.amount);
+          const splitCustomer = split.customerId || null;
           rows.push({
             transaction_id: transactionId,
             date: transactionDate,
@@ -219,8 +221,9 @@ function buildRowsForExport(transactions = [], splitMap = new Map(), categoryMap
             entry_type: "split",
             transaction_type: txType,
             amount,
-            customer_name: customerName,
-            customer_uuid: customerUuid,
+            customer_name: splitCustomer?.name || customerName,
+            customer_uuid: splitCustomer?.uuid || customerUuid,
+            invoice_number: split.invoiceNumber || txn.invoiceNumber || "",
             vendor_name: vendorName,
             sales_tax: salesTax,
             reviewed: reviewedText,
@@ -249,6 +252,7 @@ function buildRowsForExport(transactions = [], splitMap = new Map(), categoryMap
       amount,
       customer_name: customerName,
       customer_uuid: customerUuid,
+      invoice_number: txn.invoiceNumber || "",
       vendor_name: vendorName,
       sales_tax: salesTax,
       reviewed: reviewedText,
@@ -293,6 +297,7 @@ async function fetchExportPayload(query = {}) {
 
   const splitRows = splitTxnIds.length
     ? await TransactionSplit.find({ transactionId: { $in: splitTxnIds } })
+      .populate("customerId", "name uuid")
       .sort({ createdAt: 1, _id: 1 })
       .lean()
     : [];
@@ -341,6 +346,7 @@ function buildTsv(rows = []) {
     "Reviewed",
     "Notes",
     "Transaction ID",
+    "Invoice Number",
   ];
 
   const lines = [headers.join("\t")];
@@ -361,6 +367,7 @@ function buildTsv(rows = []) {
       escapeTsv(row.reviewed),
       escapeTsv(row.notes),
       escapeTsv(row.transaction_id),
+      escapeTsv(row.invoice_number),
     ].join("\t"));
   }
 

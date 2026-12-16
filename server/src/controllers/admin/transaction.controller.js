@@ -24,6 +24,10 @@ import {
   calculateRunningBalancesFromMovements,
 } from "../../utils/runningBalance.js";
 import { normalBalanceMovement } from "../../utils/accountingReportMath.js";
+import {
+  normalizeSplitRows,
+  resolveSplitCustomerInvoiceLinks,
+} from "../../utils/transactionSplitLinks.js";
 
 const BANK_ACCOUNT_SUBMENUS = new Set(["Bank Accounts", "Cash and Bank"]);
 
@@ -527,40 +531,6 @@ function buildPairedWithdrawalJournalLines(lines = []) {
   ]);
 }
 
-function normalizeSplits(rawSplits) {
-  if (Array.isArray(rawSplits)) return rawSplits;
-  if (!rawSplits) return [];
-
-  if (typeof rawSplits === "string") {
-    try {
-      const parsed = JSON.parse(rawSplits);
-      return Array.isArray(parsed) ? parsed : [];
-    } catch {
-      return [];
-    }
-  }
-
-  return [];
-}
-
-function normalizeSplitRows(rawSplits) {
-  return normalizeSplits(rawSplits)
-    .map((item) => {
-      const amount = Math.abs(parseFloat(item.amount ?? item.split_amount ?? 0)) || 0;
-      const categoryId = normalizeNullable(item.categoryId ?? item.category_id);
-      const categoryType = normalizeNullable(item.categoryType ?? item.category_type) || "account";
-      const description = item.description ?? item.notes ?? "";
-
-      return {
-        amount,
-        categoryId,
-        categoryType,
-        description,
-      };
-    })
-    .filter((item) => item.amount > 0);
-}
-
 function getUploadedReceiptFile(req) {
   if (req.file) return req.file;
   if (req.files?.receiptFile?.[0]) return req.files.receiptFile[0];
@@ -764,6 +734,7 @@ export const getTransactions = async (req, res) => {
     ] = await Promise.all([
       splitTxnIds.length
         ? TransactionSplit.find({ transactionId: { $in: splitTxnIds } })
+            .populate("customerId", "name uuid email")
             .sort({ createdAt: 1, _id: 1 })
             .lean()
         : [],
@@ -1279,7 +1250,8 @@ export const getTransaction = async (req, res) => {
 
     let splits = [];
     if (obj.isSplit) {
-      const rawSplits = await TransactionSplit.find({ transactionId: obj._id });
+      const rawSplits = await TransactionSplit.find({ transactionId: obj._id })
+        .populate("customerId", "name uuid email");
       for (const sp of rawSplits) {
         const spObj = sp.toObject();
         spObj.categoryName = await resolveCategoryName(spObj.categoryId, spObj.categoryType);
@@ -1315,6 +1287,20 @@ export const createTransaction = async (req, res) => {
     const senderName = body.senderName ?? body.sender_name ?? "";
     const splitRows = normalizeSplitRows(body.splits ?? body.split_data);
 
+    const splitInvoiceNumbers = [...new Set(splitRows.map((split) => split.invoiceNumber).filter(Boolean))];
+    const splitInvoices = splitInvoiceNumbers.length
+      ? await Invoice.find({ invoiceNumber: { $in: splitInvoiceNumbers } })
+        .select("invoiceNumber memberId")
+        .lean()
+      : [];
+    const splitLinkResult = resolveSplitCustomerInvoiceLinks(splitRows, splitInvoices);
+    if (splitLinkResult.error) {
+      return res.status(splitLinkResult.error.status).json({
+        success: false,
+        message: splitLinkResult.error.message,
+      });
+    }
+
     const parsedAmount = Math.abs(parseFloat(amountRaw));
 
     if (!transactionDate || !accountId || !transactionType || !Number.isFinite(parsedAmount) || parsedAmount <= 0) {
@@ -1339,7 +1325,8 @@ export const createTransaction = async (req, res) => {
       linkedCustomerId = invoice.memberId;
     }
 
-    const hasSplits = splitRows.length > 0;
+    const resolvedSplitRows = splitLinkResult.splits;
+    const hasSplits = resolvedSplitRows.length > 0;
 
     const txnData = {
       transactionDate,
@@ -1367,12 +1354,14 @@ export const createTransaction = async (req, res) => {
     const txn = await AccountingTransaction.create(txnData);
 
     if (hasSplits) {
-      const splitDocs = splitRows.map((s) => ({
+      const splitDocs = resolvedSplitRows.map((s) => ({
         transactionId: txn._id,
         amount: s.amount,
         categoryId: s.categoryId,
         categoryType: s.categoryType,
         description: s.description,
+        customerId: s.customerId,
+        invoiceNumber: s.invoiceNumber,
       }));
       await TransactionSplit.insertMany(splitDocs);
     }
@@ -1429,6 +1418,21 @@ export const updateTransaction = async (req, res) => {
     const senderName = body.senderName ?? body.sender_name;
     const splitRows = normalizeSplitRows(body.splits ?? body.split_data);
 
+    const splitInvoiceNumbers = [...new Set(splitRows.map((split) => split.invoiceNumber).filter(Boolean))];
+    const splitInvoices = splitInvoiceNumbers.length
+      ? await Invoice.find({ invoiceNumber: { $in: splitInvoiceNumbers } })
+        .select("invoiceNumber memberId")
+        .lean()
+      : [];
+    const splitLinkResult = resolveSplitCustomerInvoiceLinks(splitRows, splitInvoices);
+    if (splitLinkResult.error) {
+      return res.status(splitLinkResult.error.status).json({
+        success: false,
+        message: splitLinkResult.error.message,
+      });
+    }
+    const resolvedSplitRows = splitLinkResult.splits;
+
     const nextTransactionType = transactionType || txn.transactionType;
     const parsedAmount = amountRaw !== undefined && amountRaw !== null ? Math.abs(parseFloat(amountRaw)) : txn.amount;
 
@@ -1461,7 +1465,7 @@ export const updateTransaction = async (req, res) => {
       linkedCustomerId = invoice.memberId;
     }
 
-    const hasSplits = splitRows.length > 0;
+    const hasSplits = resolvedSplitRows.length > 0;
 
     await updateAccountBalance(txn.accountId, txn.amount, txn.transactionType, true);
 
@@ -1493,12 +1497,14 @@ export const updateTransaction = async (req, res) => {
 
     await TransactionSplit.deleteMany({ transactionId: txn._id });
     if (hasSplits) {
-      const splitDocs = splitRows.map((s) => ({
+      const splitDocs = resolvedSplitRows.map((s) => ({
         transactionId: txn._id,
         amount: s.amount,
         categoryId: s.categoryId,
         categoryType: s.categoryType,
         description: s.description,
+        customerId: s.customerId,
+        invoiceNumber: s.invoiceNumber,
       }));
       await TransactionSplit.insertMany(splitDocs);
     }
