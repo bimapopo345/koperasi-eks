@@ -843,7 +843,7 @@ async function loadTransactionsContext(endDate) {
   const transactionIds = txns.map((txn) => txn._id);
   const splits = transactionIds.length
     ? await TransactionSplit.find({ transactionId: { $in: transactionIds } })
-      .select("_id transactionId amount categoryId categoryType description")
+      .select("_id transactionId amount categoryId categoryType description customerId invoiceNumber")
       .lean()
     : [];
 
@@ -1698,9 +1698,14 @@ export function buildAccountTransactionsData({
       return;
     }
 
-    const contactName = transaction.customerId
-      ? (memberNameMap.get(toIdString(transaction.customerId)) || "")
-      : (transaction.vendorId || "");
+    const contactName = Object.prototype.hasOwnProperty.call(overrides, "contactName")
+      ? overrides.contactName
+      : transaction.customerId
+        ? (memberNameMap.get(toIdString(transaction.customerId)) || "")
+        : (transaction.vendorId || "");
+    const invoiceNumber = Object.prototype.hasOwnProperty.call(overrides, "invoiceNumber")
+      ? overrides.invoiceNumber
+      : transaction.invoiceNumber;
     ledger.transactions.push({
       transaction_id: overrides.transactionId || toIdString(transaction._id),
       date: formatYmd(txnDate),
@@ -1710,7 +1715,7 @@ export function buildAccountTransactionsData({
       description: overrides.description ?? transaction.description ?? "",
       notes: overrides.notes ?? transaction.notes ?? "",
       contact_name: contactName || "",
-      invoice_number: transaction.invoiceNumber || "",
+      invoice_number: invoiceNumber || "",
       debit: roundReportMoney(debitCredit.debit),
       credit: roundReportMoney(debitCredit.credit),
       ...(overrides.journalEntryId ? { journal_entry_id: overrides.journalEntryId } : {}),
@@ -1719,16 +1724,66 @@ export function buildAccountTransactionsData({
   };
 
   for (const transaction of transactionsContext.transactions) {
+    const txnId = toIdString(transaction._id);
+    const splits = transaction.isSplit
+      ? transactionsContext.splitsByTransactionId.get(txnId) || []
+      : [];
+    const customerFilter = String(contactFilter || "all").startsWith("customer_");
+    const selectedCustomerId = customerFilter
+      ? String(contactFilter).slice("customer_".length)
+      : "";
+    const splitHasCustomerLinks = splits.some((split) => split.customerId || split.invoiceNumber);
+
+    if (transaction.isSplit && customerFilter && splitHasCustomerLinks) {
+      const matchingSplits = splits.filter((split) =>
+        toIdString(split.customerId || transaction.customerId) === selectedCustomerId,
+      );
+      if (!matchingSplits.length) continue;
+
+      const allocatedAmount = matchingSplits.reduce((sum, split) => sum + (Number(split.amount) || 0), 0);
+      const customerName = memberNameMap.get(selectedCustomerId) || "";
+      const invoiceNumbers = [...new Set(matchingSplits
+        .map((split) => split.invoiceNumber || transaction.invoiceNumber)
+        .filter(Boolean))];
+      const cashAccount = accountById.get(toIdString(transaction.accountId));
+      if (cashAccount) {
+        addContribution(
+          cashAccount,
+          transaction,
+          cashFlowMovement(transaction.transactionType, allocatedAmount),
+          { contactName: customerName, invoiceNumber: invoiceNumbers.join(", ") },
+        );
+      }
+
+      for (const split of matchingSplits) {
+        const categoryType = split.categoryType || "account";
+        const account = categoryType === "account"
+          ? accountById.get(toIdString(split.categoryId))
+          : getParentCategoryAccount(split.categoryId, categoryType);
+        if (!account) continue;
+
+        const splitCustomerId = toIdString(split.customerId || transaction.customerId);
+        addContribution(
+          account,
+          transaction,
+          categoryBalanceMovement(account.masterName, transaction.transactionType, split.amount),
+          {
+            contactName: memberNameMap.get(splitCustomerId) || "",
+            invoiceNumber: split.invoiceNumber || transaction.invoiceNumber || "",
+          },
+        );
+      }
+      continue;
+    }
+
     if (!transactionMatchesContact(transaction, contactFilter)) continue;
 
-    const txnId = toIdString(transaction._id);
     const cashAccount = accountById.get(toIdString(transaction.accountId));
     if (cashAccount) {
       addContribution(cashAccount, transaction, cashFlowMovement(transaction.transactionType, transaction.amount));
     }
 
     if (transaction.isSplit) {
-      const splits = transactionsContext.splitsByTransactionId.get(txnId) || [];
       for (const split of splits) {
         const categoryType = split.categoryType || "account";
         const account = categoryType === "account"
@@ -1739,6 +1794,10 @@ export function buildAccountTransactionsData({
           account,
           transaction,
           categoryBalanceMovement(account.masterName, transaction.transactionType, split.amount),
+          {
+            contactName: memberNameMap.get(toIdString(split.customerId || transaction.customerId)) || "",
+            invoiceNumber: split.invoiceNumber || transaction.invoiceNumber || "",
+          },
         );
       }
     } else if (transaction.categoryType === "account") {

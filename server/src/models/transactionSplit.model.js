@@ -26,6 +26,17 @@ const transactionSplitSchema = new mongoose.Schema(
       trim: true,
       default: "",
     },
+    customerId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "Member",
+      default: null,
+    },
+    invoiceNumber: {
+      type: String,
+      trim: true,
+      uppercase: true,
+      default: null,
+    },
   },
   {
     timestamps: true,

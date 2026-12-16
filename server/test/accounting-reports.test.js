@@ -315,6 +315,46 @@ test("General Ledger splits do not repeat the parent amount in category accounts
   assert.equal(report.reduce((sum, account) => sum + account.total_credit, 0), 100);
 });
 
+test("Customer Receivable History allocates linked split rows to the matching member and invoice", () => {
+  const bank = makeAccount("bank", "Assets", "Cash and Bank");
+  const receivable = makeAccount("receivable", "Assets", "Accounts Receivable");
+  const otherReceivable = makeAccount("other-receivable", "Assets", "Accounts Receivable");
+  const transaction = {
+    _id: "multi-customer-split",
+    transactionDate: date("2026-02-01"),
+    createdAt: date("2026-02-01"),
+    transactionType: "Deposit",
+    amount: 100,
+    accountId: bank.id,
+    isSplit: true,
+  };
+  const splits = [
+    { categoryId: receivable.id, categoryType: "account", amount: 60, customerId: "member-a", invoiceNumber: "INV-A" },
+    { categoryId: otherReceivable.id, categoryType: "account", amount: 40, customerId: "member-b", invoiceNumber: "INV-B" },
+  ];
+  const coa = makeCoaContext([bank, receivable, otherReceivable]);
+  const report = buildAccountTransactionsData({
+    startDate: date("2026-01-01"),
+    endDate: date("2026-12-31"),
+    accountFilter: "all",
+    contactFilter: "customer_member-a",
+    coaContext: { ...coa, accounts: [bank, receivable, otherReceivable] },
+    transactionsContext: {
+      transactions: [transaction],
+      splitsByTransactionId: new Map([[transaction._id, splits]]),
+    },
+    memberNameMap: new Map([["member-a", "Customer A"], ["member-b", "Customer B"]]),
+  });
+  const byId = new Map(report.map((account) => [account.account_id, account]));
+
+  assert.equal(byId.get(bank.id).transactions.length, 1);
+  assert.equal(byId.get(bank.id).transactions[0].debit, 60);
+  assert.equal(byId.get(bank.id).transactions[0].contact_name, "Customer A");
+  assert.equal(byId.get(receivable.id).transactions.length, 1);
+  assert.equal(byId.get(receivable.id).transactions[0].invoice_number, "INV-A");
+  assert.equal(byId.get(otherReceivable.id)?.transactions.length || 0, 0);
+});
+
 test("Profit & Loss CSV export includes comparison values and direct-category rows", () => {
   const currentAccount = {
     id: "income-id",
