@@ -92,10 +92,7 @@ export function getClientIpAddress(req) {
   // (loopback/private network or explicitly configured public proxy IP).
   if (peerAddress && isTrustedProxyAddress(peerAddress)) {
     const cloudflareAddress = normalizeIpAddress(req.headers?.["cf-connecting-ip"]);
-    if (cloudflareAddress) return cloudflareAddress;
-
-    const realAddress = normalizeIpAddress(req.headers?.["x-real-ip"]);
-    if (realAddress) return realAddress;
+    if (cloudflareAddress && !isTrustedProxyAddress(cloudflareAddress)) return cloudflareAddress;
 
     const forwardedAddresses = String(req.headers?.["x-forwarded-for"] || "")
       .split(",")
@@ -104,7 +101,15 @@ export function getClientIpAddress(req) {
     for (let index = forwardedAddresses.length - 1; index >= 0; index -= 1) {
       if (!isTrustedProxyAddress(forwardedAddresses[index])) return forwardedAddresses[index];
     }
-    if (forwardedAddresses.length) return forwardedAddresses[0];
+
+    const realAddress = normalizeIpAddress(req.headers?.["x-real-ip"]);
+    if (realAddress && realAddress !== peerAddress && !isTrustedProxyAddress(realAddress)) return realAddress;
+    const firstForwardedAddress = forwardedAddresses[0];
+    if (firstForwardedAddress && firstForwardedAddress !== peerAddress) return firstForwardedAddress;
+
+    // If a private reverse proxy did not forward the client's address, avoid
+    // misreporting the proxy itself as the device IP.
+    return null;
   }
 
   return normalizeIpAddress(req?.ip) || peerAddress;

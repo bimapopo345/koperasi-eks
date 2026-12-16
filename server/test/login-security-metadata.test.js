@@ -42,6 +42,29 @@ test("reads forwarded client IP only from a local reverse proxy", () => {
   assert.equal(getClientIpAddress(request), "203.0.113.7");
 });
 
+test("prefers the client IP in the forwarded chain over a private proxy X-Real-IP", () => {
+  const request = {
+    socket: { remoteAddress: "10.20.0.1" },
+    ip: "10.20.0.1",
+    headers: {
+      "x-real-ip": "10.20.0.1",
+      "x-forwarded-for": "198.51.100.44, 10.20.0.1",
+    },
+  };
+
+  assert.equal(getClientIpAddress(request), "198.51.100.44");
+});
+
+test("does not misreport private proxy addresses as the client when forwarding data is unavailable", () => {
+  const request = {
+    socket: { remoteAddress: "10.20.0.2" },
+    ip: "10.20.0.2",
+    headers: { "x-real-ip": "10.20.0.1" },
+  };
+
+  assert.equal(getClientIpAddress(request), null);
+});
+
 test("parses common browser/device fields from the user agent", () => {
   const metadata = parseUserAgent(
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/120.0.0.0 Safari/537.36",
