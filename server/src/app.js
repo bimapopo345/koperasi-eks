@@ -2,6 +2,7 @@ import express from "express";
 import cors from "cors";
 import cookieParser from "cookie-parser";
 import bodyParser from "body-parser";
+import path from "path";
 import conf from "./conf/conf.js";
 import { ensureUploadsSubdirs, getUploadsDir } from "./utils/uploadsDir.js";
 
@@ -55,6 +56,16 @@ ensureUploadsSubdirs();
 app.use("/uploads", express.static(getUploadsDir(), {
   fallthrough: true,
   // small perf; keep defaults otherwise
+  etag: true,
+  maxAge: "1h",
+}));
+
+// Accounting transactions can reuse an existing savings proof (stored under
+// /uploads/simpanan) as their receipt. Keep the transaction receipt URL
+// compatible with those legacy filename-only references when the same file
+// does not exist in /uploads/transactions.
+app.use("/uploads/transactions", express.static(path.join(getUploadsDir(), "simpanan"), {
+  fallthrough: true,
   etag: true,
   maxAge: "1h",
 }));
