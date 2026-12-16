@@ -524,9 +524,9 @@ export default function Transactions() {
 
     try {
       const reconRes = await getReconciliation(selectedAccountId);
-      if (reconRes.success && reconRes.data) {
-        const active = reconRes.data.find?.((row) => row.status === "in_progress") || reconRes.data;
-        if (active && active.status === "in_progress") {
+      if (reconRes.success) {
+        const active = reconRes.activeReconciliation;
+        if (active?.status === "in_progress") {
           setActiveRecon(active);
           setReconStatus(`Unfinished for period ending ${new Date(active.statementEndDate).toLocaleDateString("id-ID", { day: "numeric", month: "short" })}`);
           setClosingBalanceDisplay(formatNumber(active.closingBalance || 0));
@@ -534,9 +534,7 @@ export default function Transactions() {
         }
 
         setActiveRecon(null);
-        const last = Array.isArray(reconRes.data)
-          ? reconRes.data.find((row) => row.status === "completed")
-          : null;
+        const last = reconRes.lastCompleted;
         setReconStatus(last
           ? `Reconciled up to ${new Date(last.statementEndDate).toLocaleDateString("id-ID", { day: "numeric", month: "short" })}`
           : "Not reconciled");
@@ -1135,6 +1133,27 @@ export default function Transactions() {
     }
   };
 
+  const handleSavingsWithdrawalReconciliation = (txn) => {
+    const accountId = String(txn.accountId?._id || txn.accountId || selectedAccountId || "");
+    if (!accountId) {
+      toast.error("Pilih rekening bank untuk memulai rekonsiliasi");
+      return;
+    }
+
+    const activeAccountId = String(activeRecon?.accountId?._id || activeRecon?.accountId || "");
+    if (!activeRecon || activeAccountId !== accountId) {
+      navigate(`/akuntansi/rekonsiliasi?accountId=${encodeURIComponent(accountId)}`);
+      return;
+    }
+
+    if (!txn.isInActiveReconciliation) {
+      toast.error("Transaksi ini berada di luar periode rekonsiliasi yang sedang berjalan");
+      return;
+    }
+
+    handleToggleMatch(txn._id);
+  };
+
   const handleEndReconciliation = async () => {
     if (!activeRecon) return;
     try {
@@ -1629,6 +1648,23 @@ export default function Transactions() {
                   const journalRunningBalances = isJournalEntry && Array.isArray(txn.runningBalanceByAccount)
                     ? txn.runningBalanceByAccount
                     : [];
+                  const isSavingsWithdrawalJournal = isJournalEntry
+                    && Boolean(txn.savingsWithdrawalId)
+                    && Boolean(txn.isReconciliationAccount);
+                  const rowAccountId = String(txn.accountId?._id || txn.accountId || selectedAccountId || "");
+                  const activeReconAccountId = String(activeRecon?.accountId?._id || activeRecon?.accountId || "");
+                  const activeReconForRow = Boolean(activeRecon && activeReconAccountId === rowAccountId);
+                  const withdrawalReconciled = Boolean(txn.isReconciled && !txn.isInActiveReconciliation);
+                  const savingsReconActionDisabled = Boolean(
+                    withdrawalReconciled || (activeReconForRow && !txn.isInActiveReconciliation),
+                  );
+                  const savingsReconActionTitle = activeReconForRow && txn.isInActiveReconciliation
+                    ? (txn.isMatched ? "Keluarkan dari rekonsiliasi aktif" : "Cocokkan dengan rekening koran")
+                    : withdrawalReconciled
+                      ? "Sudah direkonsiliasi"
+                      : activeReconForRow
+                        ? "Di luar periode rekonsiliasi aktif"
+                        : "Buka rekonsiliasi untuk rekening ini";
 
                   if (reconMode && activeRecon) {
                     // ===== RECONCILIATION MODE ROW =====
@@ -1768,8 +1804,28 @@ export default function Transactions() {
                             </svg>
                           </button>}
 
-                          {/* Reviewed toggle */}
-                          {isJournalEntry ? (
+                          {/* Journal entries linked to savings withdrawals use this as a reconciliation action. */}
+                          {isSavingsWithdrawalJournal ? (
+                            <button
+                              onClick={() => handleSavingsWithdrawalReconciliation(txn)}
+                              disabled={savingsReconActionDisabled}
+                              aria-label={savingsReconActionTitle}
+                              className={`w-7 h-7 rounded-full flex items-center justify-center transition ${
+                                withdrawalReconciled
+                                  ? "bg-emerald-500 text-white cursor-default"
+                                  : txn.isMatched
+                                    ? "bg-pink-600 text-white hover:bg-pink-700"
+                                    : activeReconForRow
+                                      ? "bg-gray-100 text-gray-400 hover:bg-gray-200 disabled:cursor-default"
+                                      : "bg-blue-50 text-blue-600 hover:bg-blue-100"
+                              }`}
+                              title={savingsReconActionTitle}
+                            >
+                              <svg className="w-3.5 h-3.5" fill={txn.isReconciled || txn.isMatched ? "white" : "none"} stroke="currentColor" viewBox="0 0 24 24">
+                                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M20 6L9 17l-5-5" />
+                              </svg>
+                            </button>
+                          ) : isJournalEntry ? (
                             <button disabled className="w-7 h-7 rounded-full flex items-center justify-center text-gray-300 cursor-default" title="N/A for journal entries">
                               <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M20 6L9 17l-5-5" /></svg>
                             </button>

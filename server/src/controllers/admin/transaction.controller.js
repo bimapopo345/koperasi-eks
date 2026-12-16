@@ -955,6 +955,7 @@ export const getTransactions = async (req, res) => {
             notes: entry.notes || "",
             amount: line ? lineAmount : amount,
             accountId: line?.accountId || { accountName: "Multiple accounts", currency: "Rp" },
+            isReconciliationAccount: Boolean(line && isBankAccount(line.accountId)),
             categoryName: "Journal Entry",
             journalLines: lines,
             runningBalance: null,
@@ -967,15 +968,25 @@ export const getTransactions = async (req, res) => {
       const entryIds = journalRows.map((row) => row.journalEntryId);
       const matchedJournalItems = entryIds.length
         ? await BankReconciliationItem.find({ journalEntryId: { $in: entryIds }, isMatched: true })
-            .select("journalEntryId journalLineId")
+            .select("reconciliationId journalEntryId journalLineId")
             .lean()
         : [];
-      const reconciledJournalLines = new Set(matchedJournalItems.map((item) => `${item.journalEntryId}:${item.journalLineId || ""}`));
+      const matchedReconciliationIds = [...new Set(matchedJournalItems.map((item) => String(item.reconciliationId)))];
+      const completedReconciliationRows = matchedReconciliationIds.length
+        ? await BankReconciliation.find({ _id: { $in: matchedReconciliationIds }, status: "completed" })
+            .select("_id")
+            .lean()
+        : [];
+      const completedReconciliationIds = new Set(completedReconciliationRows.map((row) => String(row._id)));
+      const completedJournalItems = matchedJournalItems.filter((item) => (
+        completedReconciliationIds.has(String(item.reconciliationId))
+      ));
+      const reconciledJournalLines = new Set(completedJournalItems.map((item) => `${item.journalEntryId}:${item.journalLineId || ""}`));
       journalRows = journalRows.map((row) => ({
         ...row,
         isReconciled: row.journalLineId
           ? reconciledJournalLines.has(`${row.journalEntryId}:${row.journalLineId}`)
-          : matchedJournalItems.some((item) => String(item.journalEntryId) === row.journalEntryId),
+          : completedJournalItems.some((item) => String(item.journalEntryId) === row.journalEntryId),
       }));
     }
 
@@ -983,12 +994,17 @@ export const getTransactions = async (req, res) => {
       ? await BankReconciliation.findOne({ accountId: account, status: "in_progress" }).select("_id").lean()
       : null;
     const activeReconciliationItems = activeReconciliation
-      ? await BankReconciliationItem.find({ reconciliationId: activeReconciliation._id, isMatched: true })
-          .select("transactionId journalEntryId journalLineId")
+      ? await BankReconciliationItem.find({ reconciliationId: activeReconciliation._id })
+          .select("transactionId journalEntryId journalLineId isMatched")
           .lean()
       : [];
-    const activeTransactions = new Set(activeReconciliationItems.filter((item) => item.transactionId).map((item) => String(item.transactionId)));
+    const activeTransactions = new Set(activeReconciliationItems
+      .filter((item) => item.transactionId && item.isMatched)
+      .map((item) => String(item.transactionId)));
     const activeJournalLines = new Set(activeReconciliationItems
+      .filter((item) => item.journalEntryId && item.journalLineId && item.isMatched)
+      .map((item) => `${item.journalEntryId}:${item.journalLineId}`));
+    const eligibleActiveJournalLines = new Set(activeReconciliationItems
       .filter((item) => item.journalEntryId && item.journalLineId)
       .map((item) => `${item.journalEntryId}:${item.journalLineId}`));
     const rowsWithMatchStatus = [
@@ -996,6 +1012,10 @@ export const getTransactions = async (req, res) => {
       ...journalRows.map((row) => ({
         ...row,
         isMatched: Boolean(row.journalLineId && activeJournalLines.has(`${row.journalEntryId}:${row.journalLineId}`)),
+        isInActiveReconciliation: Boolean(
+          row.journalLineId
+          && eligibleActiveJournalLines.has(`${row.journalEntryId}:${row.journalLineId}`),
+        ),
       })),
     ];
 
