@@ -69,6 +69,7 @@ test("COA endpoint returns derived balances and transaction counts without chang
 test("assets dropdown exposes a ledger balance separately from the stored COA balance", async (t) => {
   let transactionFilter;
   let journalFilter;
+  let journalProjection;
   mockMethod(t, CoaMaster, "findOne", async () => masters[0]);
   mockMethod(t, CoaSubmenu, "find", () => query([submenus[0]]));
   mockMethod(t, CoaAccount, "find", () => query([accounts[0]]));
@@ -88,10 +89,14 @@ test("assets dropdown exposes a ledger balance separately from the stored COA ba
   mockMethod(t, TransactionSplit, "find", () => query([]));
   mockMethod(t, JournalEntry, "find", (filter) => {
     journalFilter = filter;
-    return query([{
-      _id: "journal-1",
-      lines: [{ _id: "line-1", accountId: "a-bank", debit: 0, credit: 274_352_000 }],
-    }]);
+    return {
+      select(fields) { journalProjection = fields; return this; },
+      lean() { return Promise.resolve([{
+        _id: "journal-1",
+        transactionDate: new Date("2026-07-14T12:00:00.000Z"),
+        lines: [{ _id: "line-1", accountId: "a-bank", debit: 0, credit: 274_352_000 }],
+      }]); },
+    };
   });
 
   const res = {
@@ -108,4 +113,5 @@ test("assets dropdown exposes a ledger balance separately from the stored COA ba
   assert.equal(bank.transactionCount, 2);
   assert.ok(transactionFilter.$or.some((clause) => clause.accountId?.$in?.includes("a-bank")));
   assert.deepEqual(journalFilter["lines.accountId"].$in, ["a-bank"]);
+  assert.match(journalProjection, /\btransactionDate\b/);
 });

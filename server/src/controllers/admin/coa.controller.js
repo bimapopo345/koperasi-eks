@@ -174,7 +174,7 @@ async function loadCoaBalanceSnapshot(accounts, submenus, masters) {
     .lean(),
   accountIds.length
     ? JournalEntry.find({ "lines.accountId": { $in: accountIds } })
-      .select("_id savingsWithdrawalId lines._id lines.accountId lines.debit lines.credit")
+      .select("_id savingsWithdrawalId transactionDate lines._id lines.accountId lines.debit lines.credit")
       .lean()
     : [],
   ]);
