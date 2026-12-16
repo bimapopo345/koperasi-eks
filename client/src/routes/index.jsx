@@ -33,6 +33,7 @@ import ProfitLoss from "../pages/accounting/reports/ProfitLoss.jsx";
 import BalanceSheet from "../pages/accounting/reports/BalanceSheet.jsx";
 import AccountTransactions from "../pages/accounting/reports/AccountTransactions.jsx";
 import AgedReceivables from "../pages/accounting/reports/AgedReceivables.jsx";
+import SavingsWithdrawalAnalysis from "../pages/accounting/reports/SavingsWithdrawalAnalysis.jsx";
 import ExpenseAdmin from "../pages/expense/ExpenseAdmin.jsx";
 import ExpenseCreate from "../pages/expense/ExpenseCreate.jsx";
 import ExpenseReport from "../pages/expense/ExpenseReport.jsx";
@@ -100,6 +101,7 @@ const router = createBrowserRouter(
         <Route path="/reports/profit-loss" element={<ProfitLoss />} />
         <Route path="/reports/balance-sheet" element={<BalanceSheet />} />
         <Route path="/reports/aged-receivables" element={<AgedReceivables />} />
+        <Route path="/reports/savings-withdrawals" element={<SavingsWithdrawalAnalysis />} />
         <Route
           path="/reports/account-transactions"
           element={<AccountTransactions />}

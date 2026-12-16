@@ -99,6 +99,7 @@ const menuIconMap = {
   Akuntansi: "accounting",
   Reports: "reports",
   "Customer Receivable History": "report",
+  "Savings Withdrawal Report": "report",
   Pengaturan: "settings",
   Operator: "operator",
 };
@@ -213,6 +214,11 @@ const menuItems = [
           { title: "Per Bulan", path: "/reports/invoice-projections/per-bulan", permissionKey: "reports" },
           { title: "Per Tahun", path: "/reports/invoice-projections/per-tahun", permissionKey: "reports" },
         ],
+      },
+      {
+        title: "Savings Withdrawal Report",
+        path: "/reports/savings-withdrawals",
+        permissionKey: "reports",
       },
       {
         title: "Profit & Loss",

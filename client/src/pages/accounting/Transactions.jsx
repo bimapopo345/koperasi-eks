@@ -1331,6 +1331,7 @@ export default function Transactions() {
               {/* Header */}
               <div className="px-5 py-3 border-b border-gray-100">
                 <p className="text-xs text-gray-400">All balances as of today&apos;s date</p>
+                <p className="mt-1 text-[11px] leading-4 text-gray-400">Each row&apos;s running balance is the account balance at that transaction date.</p>
               </div>
               {/* Account groups */}
               {Object.entries(assetsAccounts).map(([group, accounts]) => (

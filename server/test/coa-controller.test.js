@@ -6,6 +6,7 @@ import { CoaAccount } from "../src/models/coaAccount.model.js";
 import { CoaMaster } from "../src/models/coaMaster.model.js";
 import { CoaSubmenu } from "../src/models/coaSubmenu.model.js";
 import { TransactionSplit } from "../src/models/transactionSplit.model.js";
+import { JournalEntry } from "../src/models/journalEntry.model.js";
 
 const masters = [{ _id: "m-assets", masterName: "Assets", isActive: true }];
 const submenus = [
@@ -46,6 +47,7 @@ test("COA endpoint returns derived balances and transaction counts without chang
     return query(transactions);
   });
   mockMethod(t, TransactionSplit, "find", () => query([]));
+  mockMethod(t, JournalEntry, "find", () => query([]));
 
   const res = {
     statusCode: 200,
@@ -65,13 +67,31 @@ test("COA endpoint returns derived balances and transaction counts without chang
 });
 
 test("assets dropdown exposes a ledger balance separately from the stored COA balance", async (t) => {
-  let aggregation;
+  let transactionFilter;
+  let journalFilter;
   mockMethod(t, CoaMaster, "findOne", async () => masters[0]);
   mockMethod(t, CoaSubmenu, "find", () => query([submenus[0]]));
   mockMethod(t, CoaAccount, "find", () => query([accounts[0]]));
-  mockMethod(t, AccountingTransaction, "aggregate", async (pipeline) => {
-    aggregation = pipeline;
-    return [{ _id: "a-bank", balance: 1_655_288_371, transactionCount: 1075 }];
+  mockMethod(t, AccountingTransaction, "find", (filter) => {
+    transactionFilter = filter;
+    return query([{
+      _id: "t-large-cash-ledger",
+      transactionDate: new Date("2026-12-15T12:00:00.000Z"),
+      transactionType: "Deposit",
+      amount: 1_921_380_699,
+      accountId: "a-bank",
+      categoryId: "a-ar",
+      categoryType: "account",
+      isSplit: false,
+    }]);
+  });
+  mockMethod(t, TransactionSplit, "find", () => query([]));
+  mockMethod(t, JournalEntry, "find", (filter) => {
+    journalFilter = filter;
+    return query([{
+      _id: "journal-1",
+      lines: [{ _id: "line-1", accountId: "a-bank", debit: 0, credit: 274_352_000 }],
+    }]);
   });
 
   const res = {
@@ -84,7 +104,8 @@ test("assets dropdown exposes a ledger balance separately from the stored COA ba
   const bank = res.body.data["Cash and Bank"][0];
   assert.equal(res.statusCode, 200, JSON.stringify(res.body));
   assert.equal(bank.balance, 0);
-  assert.equal(bank.reportBalance, 1_655_288_371);
-  assert.equal(bank.transactionCount, 1075);
-  assert.ok(aggregation[0].$match.accountId.$in.includes("a-bank"));
+  assert.equal(bank.reportBalance, 1_647_028_699);
+  assert.equal(bank.transactionCount, 2);
+  assert.ok(transactionFilter.$or.some((clause) => clause.accountId?.$in?.includes("a-bank")));
+  assert.deepEqual(journalFilter["lines.accountId"].$in, ["a-bank"]);
 });
