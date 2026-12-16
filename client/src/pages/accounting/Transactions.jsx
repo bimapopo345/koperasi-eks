@@ -22,6 +22,7 @@ import {
 import { API_URL } from "../../api/config";
 import { getTransactionInvoiceOptions } from "../../api/invoiceApi.jsx";
 import { getVisiblePageNumbers } from "../../utils/transactionPagination";
+import { isAdminRole } from "../../utils/isAdminRole.js";
 import {
   buildTransactionXlsx,
   buildTransactionExportRows,
@@ -331,7 +332,7 @@ function CustomerCombobox({ invoiceNumber, customerId, customerName, disabled = 
 export default function Transactions() {
   const { userData: currentUser } = useSelector((state) => state.auth);
   const accountingPermissions = currentUser?.permissions?.akuntansi || {};
-  const isAdmin = currentUser?.role === "admin";
+  const isAdmin = isAdminRole(currentUser?.role);
   const canCreateJournalEntry = isAdmin || accountingPermissions.create === true;
   const canEditJournalEntry = isAdmin || accountingPermissions.edit === true;
   const canDeleteJournalEntry = isAdmin || accountingPermissions.delete === true;

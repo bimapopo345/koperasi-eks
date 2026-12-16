@@ -5,12 +5,13 @@ import PropTypes from "prop-types";
 import { logout } from "../store/authSlice.js";
 import axios from "axios";
 import { API_URL } from "../api/config";
+import { isAdminRole } from "../utils/isAdminRole.js";
 
 const Topbar = ({ setSidebarOpen }) => {
   const dispatch = useDispatch();
   const navigate = useNavigate();
   const { userData: user } = useSelector((state) => state.auth);
-  const canViewSavingsWithdrawals = user?.role === "admin"
+  const canViewSavingsWithdrawals = isAdminRole(user?.role)
     || (user?.permissions?.simpanan?.view === true && user?.permissions?.simpanan?.editCoaOnly !== true);
   
   // Notification state
@@ -179,6 +180,12 @@ const Topbar = ({ setSidebarOpen }) => {
   };
 
   const handleLogout = () => {
+    const token = localStorage.getItem("token");
+    if (token) {
+      void axios.post(`${API_URL}/api/admin/auth/logout`, {}, {
+        headers: { Authorization: `Bearer ${token}` },
+      }).catch(() => {});
+    }
     dispatch(logout());
     localStorage.removeItem("token");
     localStorage.removeItem("user");

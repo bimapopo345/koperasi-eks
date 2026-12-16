@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { useSelector } from "react-redux";
 import api from "../api/index.jsx";
+import { isAdminRole } from "../utils/isAdminRole.js";
 
 const Settings = () => {
   const { userData: user } = useSelector((state) => state.auth);
@@ -16,7 +17,7 @@ const Settings = () => {
   const [withdrawalSettingLoading, setWithdrawalSettingLoading] = useState(false);
   const [withdrawalSettingSaving, setWithdrawalSettingSaving] = useState(false);
 
-  const isAdmin = user?.role === "admin";
+  const isAdmin = isAdminRole(user?.role);
 
   const fetchOperators = async () => {
     if (!isAdmin) return;

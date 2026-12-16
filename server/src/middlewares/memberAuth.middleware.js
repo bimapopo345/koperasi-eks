@@ -1,5 +1,6 @@
 import jwt from "jsonwebtoken";
 import { Member } from "../models/member.model.js";
+import { getJwtSecret } from "../utils/jwtSecret.js";
 import { asyncHandler } from "../utils/asyncHandler.js";
 
 export const verifyMemberToken = asyncHandler(async (req, res, next) => {
@@ -13,7 +14,7 @@ export const verifyMemberToken = asyncHandler(async (req, res, next) => {
       });
     }
 
-    const decoded = jwt.verify(token, process.env.JWT_SECRET || "your-secret-key");
+    const decoded = jwt.verify(token, getJwtSecret());
     
     if (!decoded.memberId) {
       return res.status(401).json({

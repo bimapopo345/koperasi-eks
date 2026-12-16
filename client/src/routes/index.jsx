@@ -45,6 +45,7 @@ import InvoiceForm from "../pages/invoice/InvoiceForm.jsx";
 import InvoiceDetail from "../pages/invoice/InvoiceDetail.jsx";
 import InvoiceProducts from "../pages/invoice/InvoiceProducts.jsx";
 import TermOfServices from "../pages/invoice/TermOfServices.jsx";
+import SecurityLogs from "../pages/SecurityLogs.jsx";
 
 const router = createBrowserRouter(
   createRoutesFromElements(
@@ -74,6 +75,7 @@ const router = createBrowserRouter(
       >
         <Route path="/" element={<Dashboard />} />
         <Route path="/dashboard" element={<Dashboard />} />
+        <Route path="/security-logs" element={<SecurityLogs />} />
         <Route path="/master/anggota" element={<Members />} />
         <Route path="/master/ripl" element={<RiplMaster />} />
         <Route path="/master/anggota/riwayat-penolakan" element={<MemberRegistrationRejections />} />

@@ -9,15 +9,19 @@
 
 const COA_ONLY_ACTIONS = new Set(["view", "edit"]);
 
+export function isAdminRole(role) {
+  return ["admin", "superadmin"].includes(String(role || "").toLowerCase());
+}
+
 export function isSavingsCoaOnlyEditor(user) {
   return (
-    user?.role !== "admin" &&
+    !isAdminRole(user?.role) &&
     user?.permissions?.simpanan?.editCoaOnly === true
   );
 }
 
 export function canAccessFeature(user, feature, action = "view") {
-  if (user?.role === "admin") return true;
+  if (isAdminRole(user?.role)) return true;
 
   const permission = user?.permissions?.[feature];
   if (!permission || typeof permission !== "object") return false;

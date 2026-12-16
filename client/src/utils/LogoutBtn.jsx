@@ -1,11 +1,13 @@
 import { useDispatch } from "react-redux";
 import { logout } from "../store/authSlice";
+import { logoutUser as requestLogout } from "../api/authApi.jsx";
 // import Cookies from "js-cookie";
 
 function LogoutBtn() {
   const dispatch = useDispatch();
 
   const logoutHandler = () => {
+    void requestLogout().catch(() => {});
     localStorage.removeItem("user");
     localStorage.removeItem("token");
     sessionStorage.removeItem("token");

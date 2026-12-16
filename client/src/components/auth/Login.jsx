@@ -36,6 +36,77 @@ const icons = {
   eyeOff: ["M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94", "M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19", "M1 1l22 22", "M14.12 14.12a3 3 0 1 1-4.24-4.24"],
 };
 
+function getBrowserLocation() {
+  return new Promise((resolve, reject) => {
+    if (!navigator.geolocation) {
+      reject({ locationStatus: "unavailable" });
+      return;
+    }
+    navigator.geolocation.getCurrentPosition(
+      (position) => resolve(position.coords),
+      (error) => reject({
+        locationStatus: error.code === 1 ? "denied" : "unavailable",
+        error,
+      }),
+      { enableHighAccuracy: true, timeout: 12_000, maximumAge: 0 },
+    );
+  });
+}
+
+function fallbackFingerprintHash(value) {
+  const output = [];
+  for (let seed = 0; seed < 8; seed += 1) {
+    let hash = (0x811c9dc5 ^ Math.imul(seed + 1, 0x01000193)) >>> 0;
+    for (let index = 0; index < value.length; index += 1) {
+      hash ^= value.charCodeAt(index);
+      hash = Math.imul(hash, 0x01000193) >>> 0;
+    }
+    output.push(hash.toString(16).padStart(8, "0"));
+  }
+  return output.join("");
+}
+
+async function collectDeviceMetadata(coords = null, locationStatus = "granted") {
+  const deviceShape = {
+    userAgent: navigator.userAgent || "",
+    platform: navigator.platform || "",
+    language: navigator.language || "",
+    languages: navigator.languages || [],
+    screen: `${screen.width}x${screen.height}x${screen.colorDepth}`,
+    pixelRatio: window.devicePixelRatio || 1,
+    timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || "",
+    memory: navigator.deviceMemory || null,
+    cores: navigator.hardwareConcurrency || null,
+    touchPoints: navigator.maxTouchPoints || 0,
+  };
+  const fingerprintSource = JSON.stringify(deviceShape);
+  let deviceFingerprint = "";
+  try {
+    const digest = await window.crypto.subtle.digest(
+      "SHA-256",
+      new TextEncoder().encode(fingerprintSource),
+    );
+    deviceFingerprint = Array.from(new Uint8Array(digest))
+      .map((byte) => byte.toString(16).padStart(2, "0"))
+      .join("");
+  } catch {
+    deviceFingerprint = fallbackFingerprintHash(fingerprintSource);
+  }
+
+  return {
+    locationStatus,
+    deviceFingerprint,
+    screenResolution: `${screen.width}x${screen.height}`,
+    browserLanguage: navigator.language || "",
+    deviceTimezone: deviceShape.timezone,
+    deviceMemory: deviceShape.memory,
+    cpuCores: deviceShape.cores,
+    gpsLatitude: coords?.latitude ?? null,
+    gpsLongitude: coords?.longitude ?? null,
+    gpsAccuracy: coords?.accuracy ?? null,
+  };
+}
+
 const Login = () => {
   const [formData, setFormData] = useState({
     username: "",
@@ -62,8 +133,16 @@ const Login = () => {
     setLoading(true);
     setError("");
 
+    if (!formData.username.trim() || !formData.password) {
+      setError("Username dan password harus diisi.");
+      setLoading(false);
+      return;
+    }
+
     try {
-      const response = await logIn(formData);
+      const coords = await getBrowserLocation();
+      const securityMetadata = await collectDeviceMetadata(coords, "granted");
+      const response = await logIn({ ...formData, securityMetadata });
 
       if (response.success) {
         dispatch(login(response.data.user));
@@ -72,6 +151,24 @@ const Login = () => {
         setError(response.message || "Login gagal");
       }
     } catch (err) {
+      if (err?.locationStatus) {
+        const securityMetadata = await collectDeviceMetadata(null, err.locationStatus);
+        try {
+          // Record a denied/unavailable GPS check without transmitting the password.
+          await logIn({
+            username: formData.username,
+            password: "",
+            securityMetadata,
+          });
+        } catch {
+          // The server returns a validation error after recording this blocked attempt.
+        }
+        setError(err.locationStatus === "denied"
+          ? "Izin GPS diperlukan untuk login. Izinkan lokasi pada browser lalu coba lagi."
+          : "Lokasi perangkat tidak terbaca. Aktifkan GPS/lokasi dan coba login lagi.");
+        setLoading(false);
+        return;
+      }
       console.error("Login error:", err);
       setError(err.message || "Username atau password salah");
     } finally {
@@ -165,6 +262,9 @@ const Login = () => {
             </h1>
             <p className="mt-1.5 text-sm text-slate-600">
               Gunakan akun yang diberikan administrator.
+            </p>
+            <p className="mt-3 rounded-lg border border-blue-100 bg-blue-50 px-3 py-2 text-xs leading-relaxed text-blue-900">
+              Izin GPS wajib untuk login. IP, lokasi perkiraan, info perangkat, dan sidik perangkat dicatat untuk keamanan akun.
             </p>
 
             {error && (

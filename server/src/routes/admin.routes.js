@@ -7,6 +7,7 @@ import {
   logoutUser 
 } from "../controllers/admin/auth.controller.js";
 import { getDashboardStats } from "../controllers/admin/dashboard.controller.js";
+import { listSecurityLogs } from "../controllers/admin/securityLog.controller.js";
 import { 
   getAllProducts, 
   getProductById, 
@@ -75,6 +76,7 @@ import {
 // Danger Zone is intentionally disabled; keep this import commented for possible future use.
 // import { clearAllData } from "../controllers/admin/system.controller.js";
 import { verifyToken, requireAdmin } from "../middlewares/auth.middleware.js";
+import { loginRateLimit } from "../middlewares/loginRateLimit.middleware.js";
 import { requireFeaturePermission } from "../middlewares/permission.middleware.js";
 import {
   getSavingsWithdrawalSettings,
@@ -155,10 +157,11 @@ const {
 } = createSavingsApprovalHandlers(createMongooseSavingsReviewWorkflow());
 
 // Authentication routes
-router.post("/auth/login", loginUser);
-router.post("/auth/register", registerUser);
+router.post("/auth/login", loginRateLimit, loginUser);
+router.post("/auth/register", verifyToken, requireAdmin, registerUser);
 router.post("/auth/logout", verifyToken, logoutUser);
 router.get("/auth/me", verifyToken, getCurrentUser);
+router.get("/security-logs", verifyToken, requireAdmin, listSecurityLogs);
 
 // Dashboard routes
 router.get("/dashboard", verifyToken, getDashboardStats);

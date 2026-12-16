@@ -3,6 +3,7 @@ import { useState } from "react";
 import { Link, useLocation } from "react-router-dom";
 import { useSelector } from "react-redux";
 import PropTypes from "prop-types";
+import { isAdminRole } from "../utils/isAdminRole.js";
 
 // Inline SVG icons (Lucide-style, stroke = currentColor). No emoji in UI chrome.
 const Icon = ({ paths, size = 18, className = "" }) => (
@@ -82,6 +83,7 @@ const icons = {
     "M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2",
     "M12 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8Z",
   ],
+  security: ["M12 22s8-4 8-11V5l-8-3-8 3v6c0 7 8 11 8 11Z", "m9 12 2 2 4-4"],
 };
 
 const menuIconMap = {
@@ -102,10 +104,12 @@ const menuIconMap = {
   "Savings Withdrawal Report": "report",
   Pengaturan: "settings",
   Operator: "operator",
+  "Log Keamanan": "security",
 };
 
 const menuItems = [
   { title: "Dashboard", path: "/dashboard", permissionKey: "dashboard" },
+  { title: "Log Keamanan", path: "/security-logs", permissionKey: "securityLogs", adminOnly: true },
   { title: "Simpanan", path: "/simpanan", permissionKey: "simpanan" },
   { title: "Donasi", path: "/donasi", permissionKey: "donasi" },
   {
@@ -260,7 +264,8 @@ const Sidebar = ({ sidebarOpen, setSidebarOpen }) => {
   const canView = (item) => {
     if (!user) return false;
     // Admin sees everything
-    if (user.role === "admin") return true;
+    if (item.adminOnly) return isAdminRole(user.role);
+    if (isAdminRole(user.role)) return true;
     // Operator: check permissions
     const permKey = item.permissionKey;
     if (!permKey) return true; // fallback: show if no permission key

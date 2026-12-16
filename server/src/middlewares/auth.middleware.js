@@ -1,5 +1,6 @@
 import jwt from "jsonwebtoken";
 import { User } from "../models/user.model.js";
+import { getJwtSecret } from "../utils/jwtSecret.js";
 
 // Middleware untuk verifikasi JWT Token
 export const verifyToken = async (req, res, next) => {
@@ -19,10 +20,7 @@ export const verifyToken = async (req, res, next) => {
     }
 
     // Verifikasi token
-    const decoded = jwt.verify(
-      token,
-      process.env.JWT_SECRET || "your-secret-key"
-    );
+    const decoded = jwt.verify(token, getJwtSecret());
 
     // Cari user berdasarkan ID dari token
     const user = await User.findById(decoded.userId);
@@ -78,8 +76,10 @@ export const verifyToken = async (req, res, next) => {
 };
 
 // Middleware untuk cek role admin
+export const isAdminRole = (role) => ["admin", "superadmin"].includes(String(role || "").toLowerCase());
+
 export const requireAdmin = (req, res, next) => {
-  if (req.user && req.user.role === "admin") {
+  if (req.user && isAdminRole(req.user.role)) {
     next();
   } else {
     return res.status(403).json({
@@ -91,7 +91,7 @@ export const requireAdmin = (req, res, next) => {
 
 // Middleware untuk cek role admin atau staff
 export const requireAdminOrStaff = (req, res, next) => {
-  if (req.user && (req.user.role === "admin" || req.user.role === "staff")) {
+  if (req.user && (isAdminRole(req.user.role) || req.user.role === "staff")) {
     next();
   } else {
     return res.status(403).json({

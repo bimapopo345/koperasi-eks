@@ -10,6 +10,7 @@ import {
   updateJournalEntry,
 } from "../../api/accountingApi";
 import "./JournalEntryForm.css";
+import { isAdminRole } from "../../utils/isAdminRole.js";
 
 function parseAmount(value) {
   const text = String(value ?? "").replace(/[^\d,.]/g, "");
@@ -69,7 +70,7 @@ export default function JournalEntryForm() {
   const isEditing = Boolean(id);
   const { userData: currentUser } = useSelector((state) => state.auth);
   const accountingPermissions = currentUser?.permissions?.akuntansi || {};
-  const canUseForm = currentUser?.role === "admin"
+  const canUseForm = isAdminRole(currentUser?.role)
     || (accountingPermissions.view === true
       && (isEditing ? accountingPermissions.edit === true : accountingPermissions.create === true));
   const [loading, setLoading] = useState(isEditing);

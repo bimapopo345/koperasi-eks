@@ -8,6 +8,7 @@ import { toast } from "react-toastify";
 import jsPDF from "jspdf";
 import "jspdf-autotable";
 import { API_URL } from "../api/config";
+import { isAdminRole } from "../utils/isAdminRole.js";
 import { getAssetsAccounts, getAllCategories } from "../api/accountingApi";
 import ConfirmDialog from "../components/ConfirmDialog.jsx";
 import SearchableDropdown from "../components/SearchableDropdown.jsx";
@@ -57,7 +58,7 @@ const buildProofUrl = (proofFile) => {
 
 const Savings = () => {
   const { userData: user } = useSelector((state) => state.auth);
-  const isAdmin = user?.role === "admin";
+  const isAdmin = isAdminRole(user?.role);
   const savingsPermission = user?.permissions?.simpanan || {};
   const isSavingsCoaOnlyEditor =
     !isAdmin && savingsPermission.editCoaOnly === true;

@@ -1,13 +1,14 @@
 import { Member } from "../../models/member.model.js";
 import jwt from "jsonwebtoken";
 import { asyncHandler } from "../../utils/asyncHandler.js";
+import { getJwtSecret } from "../../utils/jwtSecret.js";
 import { saveBase64ImageToFile } from "../../utils/uploadsDir.js";
 import { getEffectiveMembershipStatus } from "../../utils/membershipStatus.js";
 
 
 // Generate JWT Token for Member
 const generateToken = (memberId) => {
-  return jwt.sign({ memberId }, process.env.JWT_SECRET || "your-secret-key", {
+  return jwt.sign({ memberId }, getJwtSecret(), {
     expiresIn: "7d",
   });
 };

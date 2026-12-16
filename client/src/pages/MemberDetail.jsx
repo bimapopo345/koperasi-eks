@@ -14,6 +14,7 @@ import jsPDF from "jspdf";
 import autoTable from "jspdf-autotable";
 import { renderMutasiAccountHeader } from "../utils/mutasiPdfLayout.js";
 import { buildMemberSavingsPeriodRows } from "../utils/memberSavingsSchedule.js";
+import { isAdminRole } from "../utils/isAdminRole.js";
 
 const API_URL = import.meta.env.VITE_API_URL || "http://localhost:5000";
 
@@ -46,7 +47,7 @@ const MemberDetail = () => {
   const navigate = useNavigate();
   const { userData: currentUser } = useSelector((state) => state.auth);
   const savingsPermission = currentUser?.permissions?.simpanan || {};
-  const canRecordLegacyWithdrawal = currentUser?.role === "admin"
+  const canRecordLegacyWithdrawal = isAdminRole(currentUser?.role)
     || (savingsPermission.edit === true && savingsPermission.editCoaOnly !== true);
   
   const [member, setMember] = useState(null);
