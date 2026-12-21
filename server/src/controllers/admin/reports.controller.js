@@ -7,6 +7,11 @@ import { JournalEntry } from "../../models/journalEntry.model.js";
 import { Member } from "../../models/member.model.js";
 import { Invoice } from "../../models/invoice.model.js";
 import {
+  excludePairedSavingsWithdrawalJournalLines,
+  findPairedSavingsWithdrawalJournalLines,
+  getBankAccountIds,
+} from "../../utils/pairedSavingsWithdrawalJournalLines.js";
+import {
   categoryBalanceMovement,
   cashFlowMovement,
   getNormalBalanceSide,
@@ -2036,7 +2041,17 @@ async function buildBalanceSheetPayload(options = {}) {
   const viewMode = options.view_mode || options.viewMode || "summary";
 
   const coaContext = await loadCoaContext();
-  const transactionsContext = await loadTransactionsContext(asOfDate);
+  const ledgerContext = await loadTransactionsContext(asOfDate);
+  const pairedJournalLines = await findPairedSavingsWithdrawalJournalLines(
+    ledgerContext.journalEntries,
+    getBankAccountIds(coaContext.accounts, coaContext.submenus, coaContext.masters),
+  );
+  // A legacy savings payout can appear both as a bank withdrawal and as the
+  // bank credit in its journal. Count that bank movement once, as Transactions does.
+  const transactionsContext = {
+    ...ledgerContext,
+    journalEntries: excludePairedSavingsWithdrawalJournalLines(ledgerContext.journalEntries, pairedJournalLines),
+  };
   const firstTransactionDate = transactionsContext.transactions.reduce((earliest, transaction) => {
     const transactionDate = new Date(transaction.transactionDate);
     if (Number.isNaN(transactionDate.getTime())) return earliest;
