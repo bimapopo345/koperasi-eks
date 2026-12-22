@@ -47,15 +47,20 @@ function getAccountOptionLabel(option) {
 }
 
 function findReceivableAccountFilter(options = []) {
+  const allReceivables = options.find((option) => option.id === "all_receivables");
+  if (allReceivables) return allReceivables.id;
+
   const receivableSubmenu = options.find((option) => (
-    option.type === "submenu" && /receivable|piutang/i.test(option.name)
+    option.type === "submenu"
+    && String(option.master_name || "").trim().toLowerCase() === "assets"
+    && String(option.submenu_name || option.name || "").replace(/^\s*└\s*/, "").trim().toLowerCase() === "accounts receivable"
   ));
   if (receivableSubmenu) return receivableSubmenu.id;
 
   const receivableAccount = options.find((option) => (
     option.type === "account" && /receivable|piutang/i.test(option.name)
   ));
-  return receivableAccount?.id || "all";
+  return receivableAccount?.id || "all_receivables";
 }
 
 function AccountSearchSelect({
@@ -67,7 +72,6 @@ function AccountSearchSelect({
   emptyLabel = "Akun tidak ditemukan.",
 }) {
   const selectedOption = options.find((option) => String(option.id) === String(value))
-    || options.find((option) => option.id === "all")
     || options[0];
   const selectedLabel = getAccountOptionLabel(selectedOption);
   const [query, setQuery] = useState(selectedLabel);
@@ -176,8 +180,8 @@ export default function AccountTransactions({ customerMode = false } = {}) {
     year: String(now.getFullYear()),
     start_date: `${now.getFullYear()}-01-01`,
     end_date: today,
-    account_filter: "all",
-    contact_filter: customerMode ? "" : "all",
+    account_filter: customerMode ? "all_receivables" : "all",
+    contact_filter: "all",
     date_preset: "custom",
   });
   const memberOptions = useMemo(
@@ -195,36 +199,23 @@ export default function AccountTransactions({ customerMode = false } = {}) {
         if (!customerMode) {
           delete query.contact_filter;
           delete query.contactFilter;
+          delete query.customer_receivable_history;
+        } else {
+          query.customer_receivable_history = "1";
         }
-        const requestedContact = query.contact_filter || query.contactFilter || "";
+        const requestedContact = query.contact_filter || query.contactFilter || "all";
         const requestedAccount = query.account_filter || query.accountFilter || "";
         const res = await getAccountTransactionsReport(query);
         if (!res?.success) throw new Error(res?.message || "Failed to load report");
-        const accountFilter = requestedAccount
-          || (customerMode
-            ? findReceivableAccountFilter(res.data.accountsHierarchy || [])
-            : res.data.accountFilter || "all");
-        const contactFilter = customerMode ? requestedContact : "all";
-        let reportPayload = {
+        const accountFilter = customerMode
+          ? res.data.accountFilter || findReceivableAccountFilter(res.data.accountsHierarchy || [])
+          : requestedAccount || res.data.accountFilter || "all";
+        const contactFilter = customerMode ? res.data.contactFilter || requestedContact : "all";
+        const reportPayload = {
           ...res.data,
           accountFilter,
           contactFilter: customerMode ? contactFilter : "all",
         };
-
-        if (customerMode && requestedContact && accountFilter !== res.data.accountFilter) {
-          const detailRes = await filterAccountTransactionsReport({
-            year: res.data.year,
-            start_date: res.data.startDate,
-            end_date: res.data.endDate,
-            account_filter: accountFilter,
-            contact_filter: requestedContact,
-            date_preset: res.data.datePreset,
-          });
-          if (!detailRes?.success) throw new Error(detailRes?.message || "Failed to load member report");
-          reportPayload = detailRes.data;
-        } else if (customerMode && !requestedContact) {
-          reportPayload.reportData = [];
-        }
 
         setPayload(reportPayload);
         setFilters((prev) => ({
@@ -234,7 +225,7 @@ export default function AccountTransactions({ customerMode = false } = {}) {
           end_date: reportPayload.endDate || prev.end_date,
           account_filter: reportPayload.accountFilter || accountFilter,
           contact_filter: customerMode
-            ? reportPayload.contactFilter || ""
+            ? reportPayload.contactFilter || "all"
             : "all",
           date_preset: reportPayload.datePreset || prev.date_preset,
         }));
@@ -254,9 +245,11 @@ export default function AccountTransactions({ customerMode = false } = {}) {
     setError("");
     try {
       if (customerMode && !String(filters.contact_filter || "").startsWith("customer_")) {
-        throw new Error("Pilih anggota terlebih dahulu.");
+        if (filters.contact_filter !== "all") throw new Error("Pilih anggota yang valid.");
       }
-      const requestFilters = customerMode ? filters : { ...filters, contact_filter: "all" };
+      const requestFilters = customerMode
+        ? { ...filters, customer_receivable_history: "1" }
+        : { ...filters, contact_filter: "all" };
       const res = await filterAccountTransactionsReport(requestFilters);
       if (!res?.success) throw new Error(res?.message || "Failed to filter report");
       setPayload(res.data);
@@ -270,10 +263,14 @@ export default function AccountTransactions({ customerMode = false } = {}) {
   const handleExportCsv = async () => {
     try {
       if (customerMode && !String(filters.contact_filter || "").startsWith("customer_")) {
-        setError("Pilih anggota sebelum mengekspor laporan.");
-        return;
+        if (filters.contact_filter !== "all") {
+          setError("Pilih anggota yang valid sebelum mengekspor laporan.");
+          return;
+        }
       }
-      const exportFilters = customerMode ? filters : { ...filters, contact_filter: "all" };
+      const exportFilters = customerMode
+        ? { ...filters, customer_receivable_history: "1" }
+        : { ...filters, contact_filter: "all" };
       const response = await exportAccountTransactionsCsv(exportFilters);
       const filenamePrefix = customerMode ? "customer_receivable_history" : "account_transactions";
       triggerBlobDownload(response, `${filenamePrefix}_${Date.now()}.csv`);
@@ -328,7 +325,7 @@ export default function AccountTransactions({ customerMode = false } = {}) {
           type="button"
           className="at-export-btn"
           onClick={handleExportCsv}
-          disabled={customerMode && !String(filters.contact_filter || "").startsWith("customer_")}
+          disabled={customerMode && filters.contact_filter !== "all" && !String(filters.contact_filter || "").startsWith("customer_")}
         >
           Export CSV
         </button>
@@ -413,7 +410,7 @@ export default function AccountTransactions({ customerMode = false } = {}) {
               id="at-contact-filter"
               placeholder="Search member..."
               emptyLabel="Member not found."
-              options={[{ id: "", name: "Choose a member..." }, ...memberOptions]}
+              options={[{ id: "all", name: "All members" }, ...memberOptions]}
               value={filters.contact_filter}
               onChange={(contactFilter) =>
                 setFilters((prev) => ({ ...prev, contact_filter: contactFilter }))
@@ -431,8 +428,8 @@ export default function AccountTransactions({ customerMode = false } = {}) {
 
       {!payload.reportData || payload.reportData.length === 0 ? (
         <div className="at-empty">
-          {customerMode && !selectedMember
-            ? "Choose a member to view their receivable history."
+          {customerMode && !(payload.accountsHierarchy || []).some((option) => option.type === "account")
+            ? "No COA found under Assets > Accounts Receivable."
             : "No transactions found for this filter."}
         </div>
       ) : (
@@ -441,26 +438,43 @@ export default function AccountTransactions({ customerMode = false } = {}) {
           const creditNormal = account.normal_balance === "credit";
           const debitMovementClass = creditNormal ? "at-negative" : "at-positive";
           const creditMovementClass = creditNormal ? "at-positive" : "at-negative";
+          const AccountBlock = customerMode ? "details" : "div";
+          const AccountHeader = customerMode ? "summary" : "div";
           return (
-            <div className="at-account-block" key={account.account_id}>
-              <div className="at-account-header">
-                <h3 className="at-account-name">{account.account_name}</h3>
-                <p className="at-account-path">
-                  Under: <span>{account.master_name}</span> &gt; <span>{account.submenu_name}</span>
-                </p>
-                {customerMode && selectedMember ? (
-                  <p className="at-member-name">Member: <span>{selectedMember.name}</span></p>
+            <AccountBlock className="at-account-block" key={account.account_id}>
+              <AccountHeader className={customerMode ? "at-account-header at-account-summary" : "at-account-header"}>
+                <div className="at-account-summary-content">
+                  <h3 className="at-account-name">{account.account_name}</h3>
+                  <p className="at-account-path">
+                    Under: <span>{account.master_name}</span> &gt; <span>{account.submenu_name}</span>
+                  </p>
+                  {customerMode && selectedMember ? (
+                    <p className="at-member-name">Member: <span>{selectedMember.name}</span></p>
+                  ) : null}
+                  <p className="at-normal-balance">
+                    Normal balance: {account.normal_balance === "credit" ? "Credit" : "Debit"}
+                  </p>
+                </div>
+                {customerMode ? (
+                  <span className="at-account-summary-side">
+                    <span>{(account.transactions || []).length} transactions</span>
+                    <strong className={Number(account.ending_balance || 0) >= 0 ? "at-positive" : "at-negative"}>
+                      {formatSignedMoney(account.ending_balance)}
+                    </strong>
+                    <span className="at-account-chevron" aria-hidden="true" />
+                  </span>
                 ) : null}
-                <p className="at-normal-balance">
-                  Normal balance: {account.normal_balance === "credit" ? "Credit" : "Debit"}
-                </p>
-              </div>
+              </AccountHeader>
 
               <div className="at-table-wrap">
-                <table className="at-table">
+                <table className={`at-table ${customerMode ? "at-table-customer" : ""}`}>
                   <colgroup>
                     <col className="at-col-date" />
                     <col />
+                    {customerMode ? <>
+                      <col className="at-col-contact" />
+                      <col className="at-col-invoice" />
+                    </> : null}
                     <col className="at-col-money" />
                     <col className="at-col-money" />
                     <col className="at-col-balance" />
@@ -469,6 +483,7 @@ export default function AccountTransactions({ customerMode = false } = {}) {
                     <tr>
                       <th>Date</th>
                       <th>Description</th>
+                      {customerMode ? <><th>Member</th><th>Invoice</th></> : null}
                       <th className="num">
                         Debit
                       </th>
@@ -484,6 +499,7 @@ export default function AccountTransactions({ customerMode = false } = {}) {
                     <tr className="at-row-starting">
                       <td />
                       <td>Starting Balance</td>
+                      {customerMode ? <><td /><td /></> : null}
                       <td className="num" />
                       <td className="num" />
                       <td
@@ -513,10 +529,11 @@ export default function AccountTransactions({ customerMode = false } = {}) {
                           >
                             {txn.description || `Transaction #${txn.transaction_id}`}
                           </a>
-                          {customerMode && txn.invoice_number ? (
-                            <span className="at-invoice-ref">Invoice {txn.invoice_number}</span>
-                          ) : null}
                         </td>
+                        {customerMode ? <>
+                          <td>{txn.contact_name || "—"}</td>
+                          <td>{txn.invoice_number || "—"}</td>
+                        </> : null}
                         <td className={`num ${Number(txn.debit || 0) > 0 ? debitMovementClass : ""}`}>
                           {Number(txn.debit || 0) > 0 ? formatMoney(txn.debit) : ""}
                         </td>
@@ -532,7 +549,7 @@ export default function AccountTransactions({ customerMode = false } = {}) {
                   </tbody>
                   <tfoot>
                     <tr className="at-row-total">
-                      <td colSpan={2}>Totals and Ending Balance</td>
+                      <td colSpan={customerMode ? 4 : 2}>Totals and Ending Balance</td>
                       <td className="num">{formatMoney(account.total_debit)}</td>
                       <td className="num">{formatMoney(account.total_credit)}</td>
                       <td
@@ -544,7 +561,7 @@ export default function AccountTransactions({ customerMode = false } = {}) {
                       </td>
                     </tr>
                     <tr className="at-row-change">
-                      <td colSpan={2}>Balance Change</td>
+                      <td colSpan={customerMode ? 4 : 2}>Balance Change</td>
                       <td className={`num ${Number(account.balance_change_debit || 0) > 0 ? (balanceChange >= 0 ? "at-positive" : "at-negative") : ""}`}>
                         {Number(account.balance_change_debit || 0) > 0 ? formatMoney(account.balance_change_debit) : ""}
                       </td>
@@ -556,7 +573,7 @@ export default function AccountTransactions({ customerMode = false } = {}) {
                   </tfoot>
                 </table>
               </div>
-            </div>
+            </AccountBlock>
           );
         })
       )}

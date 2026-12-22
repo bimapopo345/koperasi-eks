@@ -911,6 +911,53 @@ function buildAccountsHierarchy(coaContext) {
   return hierarchy;
 }
 
+function buildReceivableAccountScope(coaContext) {
+  const receivableSubmenus = coaContext.submenus.filter((submenu) => (
+    String(submenu.masterName || "").trim().toLowerCase() === "assets"
+    && String(submenu.submenuName || "").trim().toLowerCase() === "accounts receivable"
+  ));
+  const submenuIds = new Set(receivableSubmenus.map((submenu) => submenu.id));
+  const accounts = receivableSubmenus.flatMap((submenu) => (
+    (coaContext.accountsBySubmenu.get(submenu.id) || []).slice()
+  ));
+  const accountIds = new Set(accounts.map((account) => account.id));
+  const filterIds = new Set([
+    "all_receivables",
+    ...[...submenuIds].map((id) => `submenu_${id}`),
+    ...[...accountIds].map((id) => `account_${id}`),
+  ]);
+  const hierarchy = [{
+    id: "all_receivables",
+    name: "All Accounts Receivable",
+    type: "all",
+    master_name: "Assets",
+    submenu_name: "Accounts Receivable",
+  }];
+
+  for (const submenu of receivableSubmenus) {
+    hierarchy.push({
+      id: `submenu_${submenu.id}`,
+      name: submenu.submenuName,
+      type: "submenu",
+      submenu_id: submenu.id,
+      master_name: "Assets",
+      submenu_name: submenu.submenuName,
+    });
+    for (const account of coaContext.accountsBySubmenu.get(submenu.id) || []) {
+      hierarchy.push({
+        id: `account_${account.id}`,
+        name: `  └ ${account.accountName}`,
+        type: "account",
+        account_id: account.id,
+        submenu_name: submenu.submenuName,
+        master_name: "Assets",
+      });
+    }
+  }
+
+  return { accounts, accountIds, submenuIds, filterIds, hierarchy };
+}
+
 function buildContactList(members, vendors) {
   const contacts = [{ id: "all", name: "All Contacts" }];
   for (const member of members) {
@@ -1624,8 +1671,13 @@ export function buildAccountTransactionsData({
   coaContext,
   transactionsContext,
   memberNameMap,
+  accountScope = null,
 }) {
-  const filteredAccounts = resolveFilteredAccounts(accountFilter, coaContext);
+  const resolvedFilter = accountFilter === "all_receivables" ? "all" : accountFilter;
+  const resolvedAccounts = resolveFilteredAccounts(resolvedFilter, coaContext);
+  const filteredAccounts = accountScope
+    ? resolvedAccounts.filter((account) => accountScope.accountIds.has(account.id))
+    : resolvedAccounts;
   const accountById = new Map(filteredAccounts.map((account) => [account.id, account]));
   const ledgerMap = new Map();
 
@@ -1646,6 +1698,9 @@ export function buildAccountTransactionsData({
     if (!ledgerMap.has(account.id)) ledgerMap.set(account.id, createLedger(account));
     return ledgerMap.get(account.id);
   };
+  if (accountScope) {
+    for (const account of filteredAccounts) getLedger(account);
+  }
   const splitDebitCredit = (signed) => ({
     debit: signed > 0 ? signed : 0,
     credit: signed < 0 ? -signed : 0,
@@ -1655,7 +1710,16 @@ export function buildAccountTransactionsData({
   const getParentCategoryAccount = (categoryId, categoryType) => {
     const id = toIdString(categoryId);
     const filter = String(accountFilter || "all");
-    if (filter !== "all" && !filter.startsWith("master_") && !filter.startsWith("submenu_")) return null;
+    if (accountScope) {
+      if (
+        categoryType !== "submenu"
+        || !accountScope.submenuIds.has(id)
+        || filter.startsWith("account_")
+        || (filter.startsWith("submenu_") && filter !== `submenu_${id}`)
+      ) return null;
+    } else if (filter !== "all" && !filter.startsWith("master_") && !filter.startsWith("submenu_")) {
+      return null;
+    }
 
     let masterName = "";
     let submenuName = "";
@@ -1887,7 +1951,7 @@ export function buildAccountTransactionsData({
     ledger.balance_change_debit = changeEntries.debit;
     ledger.balance_change_credit = changeEntries.credit;
 
-    if (String(accountFilter || "all") === "all" && ledger.transactions.length === 0 && Math.abs(ledger.starting_balance) < 0.01) {
+    if (!accountScope && String(accountFilter || "all") === "all" && ledger.transactions.length === 0 && Math.abs(ledger.starting_balance) < 0.01) {
       continue;
     }
 
@@ -1994,11 +2058,19 @@ async function buildAccountTransactionsPayload(options = {}) {
     ...options,
   }, now);
   const { startDate, endDate } = period;
-  const accountFilter = options.account_filter || options.accountFilter || "all";
+  const customerReceivableHistory = normalizeBooleanFlag(
+    options.customer_receivable_history,
+    false,
+  );
+  const requestedAccountFilter = options.account_filter || options.accountFilter || "all";
   const contactFilter = options.contact_filter || options.contactFilter || "all";
   const datePreset = options.date_preset || options.datePreset || "custom";
 
   const coaContext = await loadCoaContext();
+  const receivableScope = customerReceivableHistory ? buildReceivableAccountScope(coaContext) : null;
+  const accountFilter = receivableScope
+    ? (receivableScope.filterIds.has(requestedAccountFilter) ? requestedAccountFilter : "all_receivables")
+    : requestedAccountFilter;
   const transactionsContext = await loadTransactionsContext(endDate);
   const members = await Member.find({}).select("_id name").sort({ name: 1 }).lean();
   const memberNameMap = new Map(members.map((member) => [toIdString(member._id), member.name || ""]));
@@ -2016,6 +2088,7 @@ async function buildAccountTransactionsPayload(options = {}) {
     coaContext,
     transactionsContext,
     memberNameMap,
+    accountScope: receivableScope,
   });
 
   return {
@@ -2026,8 +2099,9 @@ async function buildAccountTransactionsPayload(options = {}) {
     accountFilter,
     contactFilter,
     datePreset,
+    customerReceivableHistory,
     reportData,
-    accountsHierarchy: buildAccountsHierarchy(coaContext),
+    accountsHierarchy: receivableScope ? receivableScope.hierarchy : buildAccountsHierarchy(coaContext),
     availableYears: await getAvailableYears(),
     dateRangePresets: buildDatePresets(),
     contacts: buildContactList(members, normalizedVendors),
@@ -2124,12 +2198,14 @@ export function buildProfitLossCsvRows(payload) {
 function buildAccountTransactionsCsvRows(payload) {
   const rows = [];
   const hasCustomerFilter = String(payload.contactFilter || "").startsWith("customer_");
+  const hasCustomerHistory = Boolean(payload.customerReceivableHistory || hasCustomerFilter);
   const selectedCustomer = hasCustomerFilter
     ? (payload.contacts || []).find((contact) => contact.id === payload.contactFilter)
     : null;
-  rows.push([hasCustomerFilter ? "Customer Receivable History" : "Account Transactions (General Ledger)"]);
+  rows.push([hasCustomerHistory ? "Customer Receivable History" : "Account Transactions (General Ledger)"]);
   rows.push([`Period: ${payload.startDate} to ${payload.endDate}`]);
   if (selectedCustomer) rows.push([`Member: ${selectedCustomer.name}`]);
+  else if (hasCustomerHistory) rows.push(["Member: All members"]);
   rows.push([""]);
 
   for (const account of payload.reportData) {
@@ -2138,14 +2214,14 @@ function buildAccountTransactionsCsvRows(payload) {
     rows.push([`Under: ${account.master_name} > ${account.submenu_name}`]);
     rows.push([`Normal balance: ${account.normal_balance === "credit" ? "Credit" : "Debit"}`]);
     rows.push([""]);
-    rows.push(hasCustomerFilter
+    rows.push(hasCustomerHistory
       ? ["Date", "Description", "Contact", "Invoice", "Debit", "Credit", "Balance"]
       : ["Date", "Description", "Debit", "Credit", "Balance"]);
-    rows.push(hasCustomerFilter
+    rows.push(hasCustomerHistory
       ? ["Starting Balance", "", "", "", "", "", account.starting_balance.toFixed(2)]
       : ["Starting Balance", "", "", "", account.starting_balance.toFixed(2)]);
     for (const txn of account.transactions) {
-      rows.push(hasCustomerFilter
+      rows.push(hasCustomerHistory
         ? [
           txn.date,
           txn.description || "",
@@ -2163,10 +2239,10 @@ function buildAccountTransactionsCsvRows(payload) {
           txn.balance.toFixed(2),
         ]);
     }
-    rows.push(hasCustomerFilter
+    rows.push(hasCustomerHistory
       ? ["Totals and Ending Balance", "", "", "", account.total_debit.toFixed(2), account.total_credit.toFixed(2), account.ending_balance.toFixed(2)]
       : ["Totals and Ending Balance", "", account.total_debit.toFixed(2), account.total_credit.toFixed(2), account.ending_balance.toFixed(2)]);
-    rows.push(hasCustomerFilter
+    rows.push(hasCustomerHistory
       ? ["Balance Change", "", "", "", account.balance_change_debit.toFixed(2), account.balance_change_credit.toFixed(2), ""]
       : ["Balance Change", "", account.balance_change_debit.toFixed(2), account.balance_change_credit.toFixed(2), ""]);
   }
@@ -2276,7 +2352,7 @@ export const filterAccountTransactionsReport = async (req, res) => {
 export const exportAccountTransactionsCsv = async (req, res) => {
   try {
     const payload = await buildAccountTransactionsPayload(req.query || {});
-    const filenamePrefix = String(payload.contactFilter || "").startsWith("customer_")
+    const filenamePrefix = payload.customerReceivableHistory || String(payload.contactFilter || "").startsWith("customer_")
       ? "customer_receivable_history"
       : "account_transactions";
     const filename = `${filenamePrefix}_${formatYmd(new Date())}.csv`;
