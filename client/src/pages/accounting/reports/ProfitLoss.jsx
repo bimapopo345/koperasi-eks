@@ -19,6 +19,24 @@ function formatMoney(value) {
   })}`;
 }
 
+function formatPercent(value) {
+  return `${Number(value || 0).toLocaleString("id-ID", {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  })}%`;
+}
+
+function formatReportDate(value) {
+  if (!value) return "";
+  const date = new Date(`${value}T00:00:00`);
+  if (Number.isNaN(date.getTime())) return value;
+  return date.toLocaleDateString("en-US", {
+    month: "short",
+    day: "2-digit",
+    year: "numeric",
+  });
+}
+
 function calcChange(currentValue, compareValue) {
   const current = Number(currentValue || 0);
   const compare = Number(compareValue || 0);
@@ -29,6 +47,11 @@ function calcChange(currentValue, compareValue) {
 function formatChange(currentValue, compareValue) {
   const change = calcChange(currentValue, compareValue);
   return change === null ? "Baru" : `${change.toFixed(2)}%`;
+}
+
+function getChangeTone(currentValue, compareValue) {
+  const change = calcChange(currentValue, compareValue);
+  return change === null || change >= 0 ? "positive" : "negative";
 }
 
 function triggerBlobDownload(response, fallbackName) {
@@ -150,12 +173,12 @@ export default function ProfitLoss() {
     const reportData = payload?.reportData;
     if (!reportData) return [];
     return [
-      { label: "Income", value: reportData.total_income },
-      { label: "COGS", value: reportData.total_cogs },
+      { label: "Income", value: reportData.total_income, operator: "−" },
+      { label: "Cost of Goods Sold", value: reportData.total_cogs, operator: "−" },
       {
-        label: "Gross Profit",
-        value: reportData.gross_profit,
-        className: reportData.gross_profit >= 0 ? "positive" : "negative",
+        label: "Operating Expenses",
+        value: reportData.total_operating_expenses,
+        operator: "=",
       },
       {
         label: "Net Profit",
@@ -164,6 +187,90 @@ export default function ProfitLoss() {
       },
     ];
   }, [payload]);
+
+  const renderComparisonColumns = (currentValue, compareValue) => (
+    comparisonEnabled ? (
+      <>
+        <span className="pl-amount">{formatMoney(compareValue)}</span>
+        <span className={`pl-change ${getChangeTone(currentValue, compareValue)}`}>
+          {formatChange(currentValue, compareValue)}
+        </span>
+      </>
+    ) : null
+  );
+
+  const renderAccountGroups = (sectionKey) => {
+    const groupMap = new Map();
+    for (const group of payload.reportData[sectionKey]?.grouped || []) {
+      const key = String(group.submenu_id || group.submenu_name || sectionKey);
+      groupMap.set(key, { ...group, accounts: [...(group.accounts || [])] });
+    }
+    if (comparisonEnabled) {
+      for (const comparedGroup of payload.comparisonData?.[sectionKey]?.grouped || []) {
+        const key = String(comparedGroup.submenu_id || comparedGroup.submenu_name || sectionKey);
+        const group = groupMap.get(key) || { ...comparedGroup, accounts: [] };
+        const accountIds = new Set(group.accounts.map((account) => String(account.id)));
+        for (const account of comparedGroup.accounts || []) {
+          if (!accountIds.has(String(account.id))) {
+            group.accounts.push({ ...account, total: 0 });
+            accountIds.add(String(account.id));
+          }
+        }
+        groupMap.set(key, group);
+      }
+    }
+    const groups = [...groupMap.values()];
+    return groups.map((group) => {
+      const visibleAccounts = (group.accounts || []).filter((account) => (
+        Math.abs(Number(account.total || 0)) >= 0.01
+        || (comparisonEnabled && Math.abs(Number(comparisonTotal(sectionKey, account) || 0)) >= 0.01)
+      ));
+      if (!visibleAccounts.length) return null;
+
+      const groupTotal = visibleAccounts.reduce((sum, account) => sum + Number(account.total || 0), 0);
+      const comparisonGroupTotal = comparisonEnabled
+        ? visibleAccounts.reduce((sum, account) => sum + Number(comparisonTotal(sectionKey, account) || 0), 0)
+        : 0;
+      const groupKey = group.submenu_id || group.submenu_name || sectionKey;
+      return (
+        <details className="pl-submenu-group" key={`${sectionKey}-${groupKey}`}>
+          <summary className="pl-report-row pl-submenu-header">
+            <span className="pl-submenu-label">
+              <span className="pl-submenu-chevron" aria-hidden="true" />
+              {group.submenu_name || "Direct posting"}
+            </span>
+            <span className="pl-amount">{formatMoney(groupTotal)}</span>
+            {renderComparisonColumns(groupTotal, comparisonGroupTotal)}
+          </summary>
+          {visibleAccounts.map((account) => {
+            const accountComparison = comparisonTotal(sectionKey, account) || 0;
+            return (
+              <div className="pl-report-row pl-account-row" key={account.id}>
+                <span className="pl-account-name">
+                  <a
+                    className="pl-link"
+                    href={buildProfitLossTransactionHref(account, payload.startDate, payload.endDate)}
+                    target="_blank"
+                    rel="noreferrer"
+                  >
+                    {account.account_code ? (
+                      <span className="pl-account-code">{account.account_code}</span>
+                    ) : null}
+                    {account.account_name}
+                    {account.is_active === false ? (
+                      <span className="pl-inactive-badge">Inactive</span>
+                    ) : null}
+                  </a>
+                </span>
+                <span className="pl-amount">{formatMoney(account.total)}</span>
+                {renderComparisonColumns(account.total, accountComparison)}
+              </div>
+            );
+          })}
+        </details>
+      );
+    });
+  };
 
   if (loading) {
     return <div className="p-6 text-sm text-gray-500">Loading Profit &amp; Loss report...</div>;
@@ -176,7 +283,7 @@ export default function ProfitLoss() {
   return (
     <div className="pl-content">
       <div className="pl-header">
-        <p className="pl-subtitle">Profit and Loss Statement</p>
+        <p className="pl-subtitle">Income Statement Report</p>
         <button type="button" className="pl-export-btn" onClick={handleExportCsv}>
           Export CSV
         </button>
@@ -224,24 +331,16 @@ export default function ProfitLoss() {
             />
           </div>
           <div className="pl-filter-group">
-            <label htmlFor="pl-view-mode">View</label>
-            <select
-              id="pl-view-mode"
-              value={filters.view_mode}
-              onChange={(event) => setFilters((prev) => ({ ...prev, view_mode: event.target.value }))}
-            >
-              <option value="summary">Summary</option>
-              <option value="details">Details</option>
-            </select>
-          </div>
-          <div className="pl-filter-group">
-            <label htmlFor="pl-compare-enabled">Compare</label>
-            <input
-              id="pl-compare-enabled"
-              type="checkbox"
-              checked={filters.compare_enabled}
-              onChange={(event) => setFilters((prev) => ({ ...prev, compare_enabled: event.target.checked }))}
-            />
+            <span className="pl-filter-label">Compare</span>
+            <label className={`pl-compare-toggle ${filters.compare_enabled ? "active" : ""}`} htmlFor="pl-compare-enabled">
+              <input
+                id="pl-compare-enabled"
+                type="checkbox"
+                checked={filters.compare_enabled}
+                onChange={(event) => setFilters((prev) => ({ ...prev, compare_enabled: event.target.checked }))}
+              />
+              Compare to prior period
+            </label>
           </div>
           {filters.compare_enabled ? (
             <>
@@ -284,176 +383,106 @@ export default function ProfitLoss() {
           <div key={card.label} className="pl-stat-item">
             <div className="pl-stat-label">{card.label}</div>
             <div className={`pl-stat-value ${card.className || ""}`}>{formatMoney(card.value)}</div>
+            {card.operator ? <div className="pl-stat-operator">{card.operator}</div> : null}
           </div>
         ))}
       </div>
 
-      <div className="pl-tabs">
-        <button
-          type="button"
-          className={`pl-tab ${filters.view_mode === "summary" ? "active" : ""}`}
-          onClick={() => setFilters((prev) => ({ ...prev, view_mode: "summary" }))}
-        >
-          Summary
-        </button>
-        <button
-          type="button"
-          className={`pl-tab ${filters.view_mode === "details" ? "active" : ""}`}
-          onClick={() => setFilters((prev) => ({ ...prev, view_mode: "details" }))}
-        >
-          Details
-        </button>
+      <div className="pl-tabs-container">
+        <div className="pl-tabs" role="group" aria-label="Report view">
+          <button
+            type="button"
+            className={`pl-tab ${filters.view_mode === "summary" ? "active" : ""}`}
+            aria-pressed={filters.view_mode === "summary"}
+            onClick={() => setFilters((prev) => ({ ...prev, view_mode: "summary" }))}
+          >
+            Summary
+          </button>
+          <button
+            type="button"
+            className={`pl-tab ${filters.view_mode === "details" ? "active" : ""}`}
+            aria-pressed={filters.view_mode === "details"}
+            onClick={() => setFilters((prev) => ({ ...prev, view_mode: "details" }))}
+          >
+            Details
+          </button>
+        </div>
       </div>
 
-      <div className="pl-report-card">
+      <div className={`pl-report-card ${comparisonEnabled ? "pl-comparison-enabled" : ""}`}>
         <div className="pl-report-header">
           <span>Accounts</span>
-          <span className="pl-amount">{payload.startDate} - {payload.endDate}</span>
           <span className="pl-amount">
-            {comparisonEnabled && payload.comparisonDates
-              ? `${payload.comparisonDates.start} - ${payload.comparisonDates.end}`
-              : "Comparison"}
+            {formatReportDate(payload.startDate)} – {formatReportDate(payload.endDate)}
           </span>
-          <span className="pl-change">Change</span>
-        </div>
-
-        <div className="pl-report-row section-header">
-          <span>Income</span>
-          <span className="pl-amount">{formatMoney(payload.reportData.total_income)}</span>
-          <span className="pl-amount">
-            {comparisonEnabled ? formatMoney(payload.comparisonData?.total_income || 0) : "-"}
-          </span>
-          <span className={`pl-change ${calcChange(payload.reportData.total_income, payload.comparisonData?.total_income || 0) === null || calcChange(payload.reportData.total_income, payload.comparisonData?.total_income || 0) >= 0 ? "positive" : "negative"}`}>
-            {comparisonEnabled ? formatChange(payload.reportData.total_income, payload.comparisonData?.total_income || 0) : "-"}
-          </span>
-        </div>
-
-        {filters.view_mode === "details"
-          ? payload.reportData.income.accounts.map((account) => (
-            <div key={`inc-${account.id}`} className="pl-report-row sub-item">
-              <span>
-                <a
-                  className="pl-link"
-                  href={buildProfitLossTransactionHref(account, payload.startDate, payload.endDate)}
-                  target="_blank"
-                  rel="noreferrer"
-                >
-                  {account.account_name}
-                </a>
-              </span>
-              <span className="pl-amount">{formatMoney(account.total)}</span>
+          {comparisonEnabled ? (
+            <>
               <span className="pl-amount">
-                {comparisonEnabled && comparisonTotal("income", account) !== undefined
-                  ? formatMoney(comparisonTotal("income", account))
-                  : "-"}
+                {formatReportDate(payload.comparisonDates?.start)} – {formatReportDate(payload.comparisonDates?.end)}
               </span>
-              <span className="pl-change">
-                {comparisonEnabled && comparisonTotal("income", account) !== undefined
-                  ? formatChange(account.total, comparisonTotal("income", account))
-                  : "-"}
-              </span>
-            </div>
-          ))
-          : null}
-
-        <div className="pl-report-row section-header">
-          <span>Cost of Goods Sold</span>
-          <span className="pl-amount">{formatMoney(payload.reportData.total_cogs)}</span>
-          <span className="pl-amount">
-            {comparisonEnabled ? formatMoney(payload.comparisonData?.total_cogs || 0) : "-"}
-          </span>
-          <span className={`pl-change ${calcChange(payload.reportData.total_cogs, payload.comparisonData?.total_cogs || 0) === null || calcChange(payload.reportData.total_cogs, payload.comparisonData?.total_cogs || 0) >= 0 ? "positive" : "negative"}`}>
-            {comparisonEnabled ? formatChange(payload.reportData.total_cogs, payload.comparisonData?.total_cogs || 0) : "-"}
-          </span>
+              <span className="pl-change">Change</span>
+            </>
+          ) : null}
         </div>
 
-        {filters.view_mode === "details"
-          ? payload.reportData.cogs.accounts.map((account) => (
-            <div key={`cogs-${account.id}`} className="pl-report-row sub-item">
-              <span>
-                <a
-                  className="pl-link"
-                  href={buildProfitLossTransactionHref(account, payload.startDate, payload.endDate)}
-                  target="_blank"
-                  rel="noreferrer"
-                >
-                  {account.account_name}
-                </a>
-              </span>
-              <span className="pl-amount">{formatMoney(account.total)}</span>
-              <span className="pl-amount">
-                {comparisonEnabled && comparisonTotal("cogs", account) !== undefined
-                  ? formatMoney(comparisonTotal("cogs", account))
-                  : "-"}
-              </span>
-              <span className="pl-change">
-                {comparisonEnabled && comparisonTotal("cogs", account) !== undefined
-                  ? formatChange(account.total, comparisonTotal("cogs", account))
-                  : "-"}
-              </span>
+        {[
+          {
+            key: "income",
+            label: "Income",
+            total: payload.reportData.total_income,
+            compareTotal: payload.comparisonData?.total_income || 0,
+          },
+          {
+            key: "cogs",
+            label: "Cost of Goods Sold",
+            total: payload.reportData.total_cogs,
+            compareTotal: payload.comparisonData?.total_cogs || 0,
+          },
+          {
+            key: "operating_expenses",
+            label: "Operating Expenses",
+            total: payload.reportData.total_operating_expenses,
+            compareTotal: payload.comparisonData?.total_operating_expenses || 0,
+          },
+        ].map((section) => (
+          <div className="pl-report-section" key={section.key}>
+            <div className="pl-report-row section-header">
+              <span>{section.label}</span>
+              <span className="pl-amount">{formatMoney(section.total)}</span>
+              {renderComparisonColumns(section.total, section.compareTotal)}
             </div>
-          ))
-          : null}
+            {filters.view_mode === "details" ? renderAccountGroups(section.key) : null}
+          </div>
+        ))}
 
-        <div className="pl-report-row section-total">
-          <span>Gross Profit</span>
-          <span className="pl-amount">{formatMoney(payload.reportData.gross_profit)}</span>
-          <span className="pl-amount">
-            {comparisonEnabled ? formatMoney(payload.comparisonData?.gross_profit || 0) : "-"}
+        <div className="pl-report-row section-total pl-gross-profit">
+          <span className="pl-total-label">
+            Gross Profit
+            <small>As a percentage of Total Income</small>
           </span>
-          <span className={`pl-change ${calcChange(payload.reportData.gross_profit, payload.comparisonData?.gross_profit || 0) === null || calcChange(payload.reportData.gross_profit, payload.comparisonData?.gross_profit || 0) >= 0 ? "positive" : "negative"}`}>
-            {comparisonEnabled ? formatChange(payload.reportData.gross_profit, payload.comparisonData?.gross_profit || 0) : "-"}
+          <span className={`pl-total-amount ${payload.reportData.gross_profit >= 0 ? "positive" : "negative"}`}>
+            {formatMoney(payload.reportData.gross_profit)}
+            <small>{formatPercent(payload.reportData.gross_profit_percentage)}</small>
           </span>
+          {renderComparisonColumns(
+            payload.reportData.gross_profit,
+            payload.comparisonData?.gross_profit || 0,
+          )}
         </div>
-
-        <div className="pl-report-row section-header">
-          <span>Operating Expenses</span>
-          <span className="pl-amount">{formatMoney(payload.reportData.total_operating_expenses)}</span>
-          <span className="pl-amount">
-            {comparisonEnabled ? formatMoney(payload.comparisonData?.total_operating_expenses || 0) : "-"}
-          </span>
-          <span className={`pl-change ${calcChange(payload.reportData.total_operating_expenses, payload.comparisonData?.total_operating_expenses || 0) === null || calcChange(payload.reportData.total_operating_expenses, payload.comparisonData?.total_operating_expenses || 0) >= 0 ? "positive" : "negative"}`}>
-            {comparisonEnabled ? formatChange(payload.reportData.total_operating_expenses, payload.comparisonData?.total_operating_expenses || 0) : "-"}
-          </span>
-        </div>
-
-        {filters.view_mode === "details"
-          ? payload.reportData.operating_expenses.accounts.map((account) => (
-            <div key={`opex-${account.id}`} className="pl-report-row sub-item">
-              <span>
-                <a
-                  className="pl-link"
-                  href={buildProfitLossTransactionHref(account, payload.startDate, payload.endDate)}
-                  target="_blank"
-                  rel="noreferrer"
-                >
-                  {account.account_name}
-                </a>
-              </span>
-              <span className="pl-amount">{formatMoney(account.total)}</span>
-              <span className="pl-amount">
-                {comparisonEnabled && comparisonTotal("operating_expenses", account) !== undefined
-                  ? formatMoney(comparisonTotal("operating_expenses", account))
-                  : "-"}
-              </span>
-              <span className="pl-change">
-                {comparisonEnabled && comparisonTotal("operating_expenses", account) !== undefined
-                  ? formatChange(account.total, comparisonTotal("operating_expenses", account))
-                  : "-"}
-              </span>
-            </div>
-          ))
-          : null}
 
         <div className="pl-report-row grand-total">
-          <span>Net Profit</span>
-          <span className="pl-amount">{formatMoney(payload.reportData.net_profit)}</span>
-          <span className="pl-amount">
-            {comparisonEnabled ? formatMoney(payload.comparisonData?.net_profit || 0) : "-"}
+          <span className="pl-total-label">
+            Net Profit
+            <small>As a percentage of Total Income</small>
           </span>
-          <span className={`pl-change ${calcChange(payload.reportData.net_profit, payload.comparisonData?.net_profit || 0) === null || calcChange(payload.reportData.net_profit, payload.comparisonData?.net_profit || 0) >= 0 ? "positive" : "negative"}`}>
-            {comparisonEnabled ? formatChange(payload.reportData.net_profit, payload.comparisonData?.net_profit || 0) : "-"}
+          <span className="pl-total-amount">
+            {formatMoney(payload.reportData.net_profit)}
+            <small>{formatPercent(payload.reportData.net_profit_percentage)}</small>
           </span>
+          {renderComparisonColumns(
+            payload.reportData.net_profit,
+            payload.comparisonData?.net_profit || 0,
+          )}
         </div>
       </div>
     </div>
