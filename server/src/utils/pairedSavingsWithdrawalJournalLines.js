@@ -39,6 +39,30 @@ export function excludePairedSavingsWithdrawalJournalLines(journalEntries = [], 
   }));
 }
 
+// A matched withdrawal and its journal describe the same posting. Keep the
+// complete balanced journal and omit the duplicate transaction, including its
+// category side. Removing only the bank line can count the other side twice.
+export function useBalancedSavingsWithdrawalJournals(context, pairedLines = new Map()) {
+  if (!pairedLines.size) return context;
+
+  const balancedEntryIds = new Set((context.journalEntries || []).filter((entry) => {
+    const lines = entry.lines || [];
+    if (lines.length < 2) return false;
+    const debit = lines.reduce((sum, line) => sum + Math.round(Number(line.debit || 0) * 100), 0);
+    const credit = lines.reduce((sum, line) => sum + Math.round(Number(line.credit || 0) * 100), 0);
+    return debit > 0 && debit === credit;
+  }).map((entry) => String(entry._id)));
+
+  const duplicateTransactionIds = new Set([...pairedLines.values()]
+    .filter((pair) => balancedEntryIds.has(String(pair.entryId)))
+    .map((pair) => String(pair.transactionId)));
+
+  return {
+    ...context,
+    transactions: (context.transactions || []).filter((transaction) => !duplicateTransactionIds.has(String(transaction._id))),
+  };
+}
+
 function normalizeMatchText(value) {
   return String(value || "")
     .normalize("NFKD")

@@ -7,9 +7,9 @@ import { JournalEntry } from "../../models/journalEntry.model.js";
 import { Member } from "../../models/member.model.js";
 import { Invoice } from "../../models/invoice.model.js";
 import {
-  excludePairedSavingsWithdrawalJournalLines,
   findPairedSavingsWithdrawalJournalLines,
   getBankAccountIds,
+  useBalancedSavingsWithdrawalJournals,
 } from "../../utils/pairedSavingsWithdrawalJournalLines.js";
 import {
   categoryBalanceMovement,
@@ -867,6 +867,15 @@ async function loadTransactionsContext(endDate) {
     splits,
     splitsByTransactionId,
   };
+}
+
+async function loadReportLedgerContext(endDate, coaContext) {
+  const context = await loadTransactionsContext(endDate);
+  const pairedLines = await findPairedSavingsWithdrawalJournalLines(
+    context.journalEntries,
+    getBankAccountIds(coaContext.accounts, coaContext.submenus, coaContext.masters),
+  );
+  return useBalancedSavingsWithdrawalJournals(context, pairedLines);
 }
 
 function buildAccountsHierarchy(coaContext) {
@@ -2044,7 +2053,7 @@ const comparePeriod = options.compare_period || options.comparePeriod || "custom
 
   const availableYears = await getAvailableYears();
   const coaContext = await loadCoaContext();
-  const transactionsContext = await loadTransactionsContext(maxReportDate(endDate, comparisonRange?.endDate));
+  const transactionsContext = await loadReportLedgerContext(maxReportDate(endDate, comparisonRange?.endDate), coaContext);
   const reportData = buildProfitLossData(startDate, endDate, coaContext, transactionsContext);
 
   let comparisonData = null;
@@ -2139,17 +2148,7 @@ async function buildBalanceSheetPayload(options = {}) {
   const viewMode = options.view_mode || options.viewMode || "summary";
 
   const coaContext = await loadCoaContext();
-  const ledgerContext = await loadTransactionsContext(asOfDate);
-  const pairedJournalLines = await findPairedSavingsWithdrawalJournalLines(
-    ledgerContext.journalEntries,
-    getBankAccountIds(coaContext.accounts, coaContext.submenus, coaContext.masters),
-  );
-  // A legacy savings payout can appear both as a bank withdrawal and as the
-  // bank credit in its journal. Count that bank movement once, as Transactions does.
-  const transactionsContext = {
-    ...ledgerContext,
-    journalEntries: excludePairedSavingsWithdrawalJournalLines(ledgerContext.journalEntries, pairedJournalLines),
-  };
+  const transactionsContext = await loadReportLedgerContext(asOfDate, coaContext);
   const firstTransactionDate = transactionsContext.transactions.reduce((earliest, transaction) => {
     const transactionDate = new Date(transaction.transactionDate);
     if (Number.isNaN(transactionDate.getTime())) return earliest;
