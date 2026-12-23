@@ -1675,6 +1675,7 @@ export function buildAccountTransactionsData({
   transactionsContext,
   memberNameMap,
   accountScope = null,
+  groupByCustomer = false,
 }) {
   const resolvedFilter = accountFilter === "all_receivables" ? "all" : accountFilter;
   const resolvedAccounts = resolveFilteredAccounts(resolvedFilter, coaContext);
@@ -1684,8 +1685,12 @@ export function buildAccountTransactionsData({
   const accountById = new Map(filteredAccounts.map((account) => [account.id, account]));
   const ledgerMap = new Map();
 
-  const createLedger = (account) => ({
+  const createLedger = (account, customerId = "") => ({
       account_id: account.id,
+      ...(groupByCustomer ? {
+        customer_id: customerId,
+        customer_name: customerId ? (memberNameMap.get(customerId) || "Anggota tidak ditemukan") : "Tanpa anggota tertaut",
+      } : {}),
       account_code: account.accountCode || "",
       account_name: account.accountName,
       currency: account.currency || "Rp",
@@ -1697,11 +1702,12 @@ export function buildAccountTransactionsData({
       total_credit: 0,
       ending_balance: 0,
     });
-  const getLedger = (account) => {
-    if (!ledgerMap.has(account.id)) ledgerMap.set(account.id, createLedger(account));
-    return ledgerMap.get(account.id);
+  const getLedger = (account, customerId = "") => {
+    const key = groupByCustomer ? `${account.id}:${customerId}` : account.id;
+    if (!ledgerMap.has(key)) ledgerMap.set(key, createLedger(account, customerId));
+    return ledgerMap.get(key);
   };
-  if (accountScope) {
+  if (accountScope && !groupByCustomer) {
     for (const account of filteredAccounts) getLedger(account);
   }
   const splitDebitCredit = (signed) => ({
@@ -1754,7 +1760,9 @@ export function buildAccountTransactionsData({
   };
 
   const addContribution = (account, transaction, signedAmount, overrides = {}) => {
-    const ledger = getLedger(account);
+    const customerId = toIdString(Object.prototype.hasOwnProperty.call(overrides, "customerId")
+      ? overrides.customerId : transaction.customerId) || "";
+    const ledger = getLedger(account, customerId);
     const txnDate = new Date(transaction.transactionDate);
     if (Number.isNaN(txnDate.getTime()) || txnDate > endDate) return;
     const debitCredit = overrides.debit !== undefined && overrides.credit !== undefined
@@ -1823,7 +1831,7 @@ export function buildAccountTransactionsData({
           cashAccount,
           transaction,
           cashFlowMovement(transaction.transactionType, allocatedAmount),
-          { contactName: customerName, invoiceNumber: invoiceNumbers.join(", ") },
+          { customerId: selectedCustomerId, contactName: customerName, invoiceNumber: invoiceNumbers.join(", ") },
         );
       }
 
@@ -1840,6 +1848,7 @@ export function buildAccountTransactionsData({
           transaction,
           categoryBalanceMovement(account.masterName, transaction.transactionType, split.amount),
           {
+            customerId: splitCustomerId,
             contactName: memberNameMap.get(splitCustomerId) || "",
             invoiceNumber: split.invoiceNumber || transaction.invoiceNumber || "",
           },
@@ -1867,6 +1876,7 @@ export function buildAccountTransactionsData({
           transaction,
           categoryBalanceMovement(account.masterName, transaction.transactionType, split.amount),
           {
+            customerId: toIdString(split.customerId || transaction.customerId),
             contactName: memberNameMap.get(toIdString(split.customerId || transaction.customerId)) || "",
             invoiceNumber: split.invoiceNumber || transaction.invoiceNumber || "",
           },
@@ -1910,6 +1920,15 @@ export function buildAccountTransactionsData({
           credit: Number(line.credit || 0),
         });
       }
+    }
+  }
+
+  if (accountScope && groupByCustomer) {
+    const represented = new Set([...ledgerMap.values()].map((ledger) => ledger.account_id));
+    const selectedId = String(contactFilter || "").startsWith("customer_")
+      ? String(contactFilter).slice("customer_".length) : "";
+    for (const account of filteredAccounts) {
+      if (!represented.has(account.id)) getLedger(account, selectedId);
     }
   }
 
@@ -1964,7 +1983,8 @@ export function buildAccountTransactionsData({
   result.sort((a, b) => {
     if (a.master_name !== b.master_name) return a.master_name.localeCompare(b.master_name);
     if (a.submenu_name !== b.submenu_name) return a.submenu_name.localeCompare(b.submenu_name);
-    return a.account_name.localeCompare(b.account_name);
+    if (a.account_name !== b.account_name) return a.account_name.localeCompare(b.account_name);
+    return String(a.customer_name || "").localeCompare(String(b.customer_name || ""));
   });
 
   return result;
@@ -2092,6 +2112,7 @@ async function buildAccountTransactionsPayload(options = {}) {
     transactionsContext,
     memberNameMap,
     accountScope: receivableScope,
+    groupByCustomer: customerReceivableHistory,
   });
 
   return {
@@ -2213,6 +2234,7 @@ function buildAccountTransactionsCsvRows(payload) {
 
   for (const account of payload.reportData) {
     rows.push([""]);
+    if (payload.customerReceivableHistory) rows.push([`Member: ${account.customer_name || "Tanpa anggota tertaut"}`]);
     rows.push([account.account_name]);
     rows.push([`Under: ${account.master_name} > ${account.submenu_name}`]);
     rows.push([`Normal balance: ${account.normal_balance === "credit" ? "Credit" : "Debit"}`]);

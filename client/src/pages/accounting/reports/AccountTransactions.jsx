@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { Fragment, useEffect, useMemo, useState } from "react";
 import { useLocation } from "react-router-dom";
 import {
   getAccountTransactionsReport,
@@ -188,7 +188,6 @@ export default function AccountTransactions({ customerMode = false } = {}) {
     () => (payload?.contacts || []).filter((contact) => String(contact.id || "").startsWith("customer_")),
     [payload?.contacts],
   );
-  const selectedMember = memberOptions.find((member) => member.id === filters.contact_filter);
 
   useEffect(() => {
     const fetchInitial = async () => {
@@ -312,13 +311,173 @@ export default function AccountTransactions({ customerMode = false } = {}) {
     return <div className="p-6 text-sm text-red-600">{error || "Report data is unavailable."}</div>;
   }
 
+  const customerGroups = [];
+  if (customerMode) {
+    const groups = new Map();
+    for (const account of payload.reportData || []) {
+      const id = account.customer_id || "";
+      if (!groups.has(id)) groups.set(id, {
+        id,
+        name: account.customer_name || "Tanpa anggota tertaut",
+        accounts: [],
+        balance: 0,
+      });
+      const group = groups.get(id);
+      group.accounts.push(account);
+      group.balance += Number(account.ending_balance || 0);
+    }
+    customerGroups.push(...groups.values());
+    customerGroups.sort((a, b) => Number(!a.id) - Number(!b.id) || a.name.localeCompare(b.name));
+  }
+
+  const renderAccount = (account) => {
+    const balanceChange = Number(account.ending_balance || 0) - Number(account.starting_balance || 0);
+    const creditNormal = account.normal_balance === "credit";
+    const debitMovementClass = creditNormal ? "at-negative" : "at-positive";
+    const creditMovementClass = creditNormal ? "at-positive" : "at-negative";
+    const AccountBlock = customerMode ? "details" : "div";
+    const AccountHeader = customerMode ? "summary" : "div";
+    return (
+      <AccountBlock className="at-account-block" open={customerMode || undefined}>
+        <AccountHeader className={customerMode ? "at-account-header at-account-summary" : "at-account-header"}>
+          <div className="at-account-summary-content">
+            <h3 className="at-account-name">{account.account_name}</h3>
+            <p className="at-account-path">
+              Under: <span>{account.master_name}</span> &gt; <span>{account.submenu_name}</span>
+            </p>
+            <p className="at-normal-balance">
+              Normal balance: {account.normal_balance === "credit" ? "Credit" : "Debit"}
+            </p>
+          </div>
+          {customerMode ? (
+            <span className="at-account-summary-side">
+              <span>{(account.transactions || []).length} transactions</span>
+              <strong className={Number(account.ending_balance || 0) >= 0 ? "at-positive" : "at-negative"}>
+                {formatSignedMoney(account.ending_balance)}
+              </strong>
+              <span className="at-account-chevron" aria-hidden="true" />
+            </span>
+          ) : null}
+        </AccountHeader>
+
+        <div className="at-table-wrap">
+          <table className={`at-table ${customerMode ? "at-table-customer" : ""}`}>
+            <colgroup>
+              <col className="at-col-date" />
+              <col />
+              {customerMode ? <>
+                <col className="at-col-contact" />
+                <col className="at-col-invoice" />
+              </> : null}
+              <col className="at-col-money" />
+              <col className="at-col-money" />
+              <col className="at-col-balance" />
+            </colgroup>
+            <thead>
+              <tr>
+                <th>Date</th>
+                <th>Description</th>
+                {customerMode ? <><th>Member</th><th>Invoice</th></> : null}
+                <th className="num">
+                  Debit
+                </th>
+                <th className="num">
+                  Credit
+                </th>
+                <th className="num">
+                  Balance
+                </th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr className="at-row-starting">
+                <td />
+                <td>Starting Balance</td>
+                {customerMode ? <><td /><td /></> : null}
+                <td className="num" />
+                <td className="num" />
+                <td
+                  className={`num ${
+                    Number(account.starting_balance || 0) >= 0 ? "at-positive" : "at-negative"
+                  }`}
+                >
+                  {formatSignedMoney(account.starting_balance)}
+                </td>
+              </tr>
+
+              {(account.transactions || []).map((txn, txnIndex) => (
+                <tr key={`${txn.transaction_id}-${txnIndex}`}>
+                  <td>
+                    {new Date(txn.date).toLocaleDateString("en-US", {
+                      month: "short",
+                      day: "2-digit",
+                      year: "numeric",
+                    })}
+                  </td>
+                  <td className="at-description-cell">
+                    <a
+                      className="at-link"
+                      href={buildAccountTransactionsRowHref(account, txn.transaction_id)}
+                      target="_blank"
+                      rel="noreferrer"
+                    >
+                      {txn.description || `Transaction #${txn.transaction_id}`}
+                    </a>
+                  </td>
+                  {customerMode ? <>
+                    <td>{txn.contact_name || "—"}</td>
+                    <td>{txn.invoice_number || "—"}</td>
+                  </> : null}
+                  <td className={`num ${Number(txn.debit || 0) > 0 ? debitMovementClass : ""}`}>
+                    {Number(txn.debit || 0) > 0 ? formatMoney(txn.debit) : ""}
+                  </td>
+                  <td className={`num ${Number(txn.credit || 0) > 0 ? creditMovementClass : ""}`}>
+                    {Number(txn.credit || 0) > 0 ? formatMoney(txn.credit) : ""}
+                  </td>
+                  <td className={`num ${Number(txn.balance || 0) >= 0 ? "at-positive" : "at-negative"}`}>
+                    {formatSignedMoney(txn.balance)}
+                  </td>
+                </tr>
+              ))}
+
+            </tbody>
+            <tfoot>
+              <tr className="at-row-total">
+                <td colSpan={customerMode ? 4 : 2}>Totals and Ending Balance</td>
+                <td className="num">{formatMoney(account.total_debit)}</td>
+                <td className="num">{formatMoney(account.total_credit)}</td>
+                <td
+                  className={`num ${
+                    Number(account.ending_balance || 0) >= 0 ? "at-positive" : "at-negative"
+                  }`}
+                >
+                  {formatSignedMoney(account.ending_balance)}
+                </td>
+              </tr>
+              <tr className="at-row-change">
+                <td colSpan={customerMode ? 4 : 2}>Balance Change</td>
+                <td className={`num ${Number(account.balance_change_debit || 0) > 0 ? (balanceChange >= 0 ? "at-positive" : "at-negative") : ""}`}>
+                  {Number(account.balance_change_debit || 0) > 0 ? formatMoney(account.balance_change_debit) : ""}
+                </td>
+                <td className={`num ${Number(account.balance_change_credit || 0) > 0 ? (balanceChange >= 0 ? "at-positive" : "at-negative") : ""}`}>
+                  {Number(account.balance_change_credit || 0) > 0 ? formatMoney(account.balance_change_credit) : ""}
+                </td>
+                <td />
+              </tr>
+            </tfoot>
+          </table>
+        </div>
+      </AccountBlock>
+    );
+  };
+
   return (
     <div className="at-content">
       <div className="at-header">
         <div>
           <h1 className="at-title">{customerMode ? "Customer Receivable History" : "Account Transactions"}</h1>
           <p className="at-subtitle">
-            {customerMode ? "Accounts Receivable by member" : "General Ledger Report · all contacts"}
+            {customerMode ? "Accounts Receivable by member · expand a name to view its COA and transactions" : "General Ledger Report · all contacts"}
           </p>
         </div>
         <button
@@ -433,149 +592,23 @@ export default function AccountTransactions({ customerMode = false } = {}) {
             : "No transactions found for this filter."}
         </div>
       ) : (
-        payload.reportData.map((account) => {
-          const balanceChange = Number(account.ending_balance || 0) - Number(account.starting_balance || 0);
-          const creditNormal = account.normal_balance === "credit";
-          const debitMovementClass = creditNormal ? "at-negative" : "at-positive";
-          const creditMovementClass = creditNormal ? "at-positive" : "at-negative";
-          const AccountBlock = customerMode ? "details" : "div";
-          const AccountHeader = customerMode ? "summary" : "div";
-          return (
-            <AccountBlock className="at-account-block" key={account.account_id}>
-              <AccountHeader className={customerMode ? "at-account-header at-account-summary" : "at-account-header"}>
-                <div className="at-account-summary-content">
-                  <h3 className="at-account-name">{account.account_name}</h3>
-                  <p className="at-account-path">
-                    Under: <span>{account.master_name}</span> &gt; <span>{account.submenu_name}</span>
-                  </p>
-                  {customerMode && selectedMember ? (
-                    <p className="at-member-name">Member: <span>{selectedMember.name}</span></p>
-                  ) : null}
-                  <p className="at-normal-balance">
-                    Normal balance: {account.normal_balance === "credit" ? "Credit" : "Debit"}
-                  </p>
-                </div>
-                {customerMode ? (
-                  <span className="at-account-summary-side">
-                    <span>{(account.transactions || []).length} transactions</span>
-                    <strong className={Number(account.ending_balance || 0) >= 0 ? "at-positive" : "at-negative"}>
-                      {formatSignedMoney(account.ending_balance)}
-                    </strong>
-                    <span className="at-account-chevron" aria-hidden="true" />
-                  </span>
-                ) : null}
-              </AccountHeader>
-
-              <div className="at-table-wrap">
-                <table className={`at-table ${customerMode ? "at-table-customer" : ""}`}>
-                  <colgroup>
-                    <col className="at-col-date" />
-                    <col />
-                    {customerMode ? <>
-                      <col className="at-col-contact" />
-                      <col className="at-col-invoice" />
-                    </> : null}
-                    <col className="at-col-money" />
-                    <col className="at-col-money" />
-                    <col className="at-col-balance" />
-                  </colgroup>
-                  <thead>
-                    <tr>
-                      <th>Date</th>
-                      <th>Description</th>
-                      {customerMode ? <><th>Member</th><th>Invoice</th></> : null}
-                      <th className="num">
-                        Debit
-                      </th>
-                      <th className="num">
-                        Credit
-                      </th>
-                      <th className="num">
-                        Balance
-                      </th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    <tr className="at-row-starting">
-                      <td />
-                      <td>Starting Balance</td>
-                      {customerMode ? <><td /><td /></> : null}
-                      <td className="num" />
-                      <td className="num" />
-                      <td
-                        className={`num ${
-                          Number(account.starting_balance || 0) >= 0 ? "at-positive" : "at-negative"
-                        }`}
-                      >
-                        {formatSignedMoney(account.starting_balance)}
-                      </td>
-                    </tr>
-
-                    {(account.transactions || []).map((txn, txnIndex) => (
-                      <tr key={`${txn.transaction_id}-${txnIndex}`}>
-                        <td>
-                          {new Date(txn.date).toLocaleDateString("en-US", {
-                            month: "short",
-                            day: "2-digit",
-                            year: "numeric",
-                          })}
-                        </td>
-                        <td className="at-description-cell">
-                          <a
-                            className="at-link"
-                            href={buildAccountTransactionsRowHref(account, txn.transaction_id)}
-                            target="_blank"
-                            rel="noreferrer"
-                          >
-                            {txn.description || `Transaction #${txn.transaction_id}`}
-                          </a>
-                        </td>
-                        {customerMode ? <>
-                          <td>{txn.contact_name || "—"}</td>
-                          <td>{txn.invoice_number || "—"}</td>
-                        </> : null}
-                        <td className={`num ${Number(txn.debit || 0) > 0 ? debitMovementClass : ""}`}>
-                          {Number(txn.debit || 0) > 0 ? formatMoney(txn.debit) : ""}
-                        </td>
-                        <td className={`num ${Number(txn.credit || 0) > 0 ? creditMovementClass : ""}`}>
-                          {Number(txn.credit || 0) > 0 ? formatMoney(txn.credit) : ""}
-                        </td>
-                        <td className={`num ${Number(txn.balance || 0) >= 0 ? "at-positive" : "at-negative"}`}>
-                          {formatSignedMoney(txn.balance)}
-                        </td>
-                      </tr>
-                    ))}
-
-                  </tbody>
-                  <tfoot>
-                    <tr className="at-row-total">
-                      <td colSpan={customerMode ? 4 : 2}>Totals and Ending Balance</td>
-                      <td className="num">{formatMoney(account.total_debit)}</td>
-                      <td className="num">{formatMoney(account.total_credit)}</td>
-                      <td
-                        className={`num ${
-                          Number(account.ending_balance || 0) >= 0 ? "at-positive" : "at-negative"
-                        }`}
-                      >
-                        {formatSignedMoney(account.ending_balance)}
-                      </td>
-                    </tr>
-                    <tr className="at-row-change">
-                      <td colSpan={customerMode ? 4 : 2}>Balance Change</td>
-                      <td className={`num ${Number(account.balance_change_debit || 0) > 0 ? (balanceChange >= 0 ? "at-positive" : "at-negative") : ""}`}>
-                        {Number(account.balance_change_debit || 0) > 0 ? formatMoney(account.balance_change_debit) : ""}
-                      </td>
-                      <td className={`num ${Number(account.balance_change_credit || 0) > 0 ? (balanceChange >= 0 ? "at-positive" : "at-negative") : ""}`}>
-                        {Number(account.balance_change_credit || 0) > 0 ? formatMoney(account.balance_change_credit) : ""}
-                      </td>
-                      <td />
-                    </tr>
-                  </tfoot>
-                </table>
-              </div>
-            </AccountBlock>
-          );
-        })
+        customerMode ? customerGroups.map((group) => (
+          <details className="at-customer-group" key={group.id}>
+            <summary className="at-customer-summary">
+              <span>
+                <strong>{group.name}</strong>
+                <small>{group.accounts.length} COA · {group.id ? "Anggota tertaut" : "Perlu penautan anggota"}</small>
+              </span>
+              <span className="at-customer-balance">
+                <small>Sisa piutang</small>
+                <strong className={group.balance >= 0 ? "at-positive" : "at-negative"}>{formatSignedMoney(group.balance)}</strong>
+              </span>
+            </summary>
+            {group.accounts.map((account) => <Fragment key={account.account_id}>{renderAccount(account)}</Fragment>)}
+          </details>
+        )) : payload.reportData.map((account) => (
+          <Fragment key={account.account_id}>{renderAccount(account)}</Fragment>
+        ))
       )}
     </div>
   );

@@ -36,6 +36,43 @@
   font-weight: 700;
 }
 
+.at-customer-group {
+  margin-bottom: 12px;
+  border: 1px solid #dbe3ee;
+  border-radius: 12px;
+  background: #fff;
+  overflow: hidden;
+}
+
+.at-customer-summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 16px 18px;
+  background: #f1f5f9;
+  cursor: pointer;
+  list-style: none;
+}
+
+.at-customer-summary::-webkit-details-marker { display: none; }
+.at-customer-summary::after {
+  content: "";
+  width: 8px;
+  height: 8px;
+  border-right: 2px solid #64748b;
+  border-bottom: 2px solid #64748b;
+  transform: rotate(-45deg);
+}
+.at-customer-group[open] > .at-customer-summary::after { transform: rotate(45deg); }
+.at-customer-summary strong, .at-customer-summary small { display: block; }
+.at-customer-summary strong { color: #0f172a; }
+.at-customer-summary small { color: #64748b; font-size: 12px; margin-top: 3px; }
+.at-customer-balance { margin-left: auto; text-align: right; white-space: nowrap; }
+.at-customer-balance .at-positive { color: #059669; }
+.at-customer-balance .at-negative { color: #dc2626; }
+.at-customer-group > .at-account-block { margin: 10px; }
+
 .at-export-btn {
   display: inline-flex;
   align-items: center;
