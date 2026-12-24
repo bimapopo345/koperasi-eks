@@ -855,12 +855,6 @@ export const getTransactions = async (req, res) => {
         journalConditions.push({ $or: clauses });
       }
       const journalMongoFilter = journalConditions.length ? { $and: journalConditions } : {};
-      if (excludeLinkedWithdrawalJournals && !searchText && !description) {
-        journalMongoFilter.$and = [
-          ...(journalMongoFilter.$and || []),
-          { $or: [{ savingsWithdrawalId: { $exists: false } }, { savingsWithdrawalId: null }] },
-        ];
-      }
       const journalEntries = await JournalEntry.find(journalMongoFilter)
         .populate({
           path: "lines.accountId",
@@ -873,6 +867,30 @@ export const getTransactions = async (req, res) => {
         })
         .sort({ transactionDate: -1, createdAt: -1, _id: -1 })
         .lean();
+      const hiddenPairedJournalIds = new Set();
+      if (excludeLinkedWithdrawalJournals && includeTransactions) {
+        const linkedEntries = journalEntries.filter((entry) => entry.savingsWithdrawalId).map((entry) => ({
+          ...entry,
+          lines: (entry.lines || []).map((line) => ({ ...line, accountId: line.accountId?._id || line.accountId })),
+        }));
+        const bankAccountIds = getBankAccountIds(accounts, submenus, masters);
+        const pairedLines = await findPairedSavingsWithdrawalJournalLines(linkedEntries, bankAccountIds);
+        const pairedTransactionIds = [...new Set([...pairedLines.values()].map((pair) => pair.transactionId))];
+        const matchingTransactions = pairedTransactionIds.length
+          ? await AccountingTransaction.find({ $and: [filter, { _id: { $in: pairedTransactionIds } }] })
+              .select("_id").lean()
+          : [];
+        const matchingTransactionIds = new Set(matchingTransactions.map((transaction) => String(transaction._id)));
+        for (const entry of linkedEntries) {
+          const bankCredits = entry.lines.filter((line) => (
+            bankAccountIds.has(String(line.accountId)) && Number(line.credit || 0) > Number(line.debit || 0)
+          ));
+          if (bankCredits.length && bankCredits.every((line) => {
+            const pair = pairedLines.get(`${entry._id}:${line._id}`);
+            return pair && matchingTransactionIds.has(pair.transactionId);
+          })) hiddenPairedJournalIds.add(String(entry._id));
+        }
+      }
       const descriptionPattern = description ? new RegExp(escapeRegExp(description), "i") : null;
       const searchPattern = searchText ? new RegExp(escapeRegExp(searchText), "i") : null;
       const minimumAmount = amountMin === null ? null : Number(amountMin);
@@ -880,7 +898,7 @@ export const getTransactions = async (req, res) => {
 
       journalRows = journalEntries.flatMap((entry) => {
         const isLinkedWithdrawalEntry = excludeLinkedWithdrawalJournals && Boolean(entry.savingsWithdrawalId);
-        if (isLinkedWithdrawalEntry && !searchText && !description) return [];
+        if (hiddenPairedJournalIds.has(String(entry._id))) return [];
 
         const lines = (entry.lines || []).map((line) => ({
           ...line,
