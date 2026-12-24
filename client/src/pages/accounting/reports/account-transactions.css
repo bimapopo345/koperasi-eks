@@ -59,7 +59,8 @@
 }
 .at-receivable-heading:hover { background: #f1f5f9; }
 .at-receivable-heading .at-account-name {
-  font-size: 23px;
+  font-size: 18px;
+  font-weight: 700;
   line-height: 1.3;
 }
 .at-receivable-heading-side {
@@ -77,7 +78,11 @@
 .at-member-block > .at-account-summary { background: #fff; padding-left: 24px; }
 .at-member-block[open] > .at-account-summary { background: #f8fafc; }
 .at-member-block[open] .at-account-chevron { transform: rotate(225deg) translate(-2px, -1px); }
-.at-member-block .at-account-name { font-size: 19px; }
+.at-member-block .at-account-name {
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.4;
+}
 .at-receivable-members { background: #fff; }
 
 .at-export-btn {
@@ -130,6 +135,39 @@
   text-transform: uppercase;
   letter-spacing: 0.08em;
   color: #64748b;
+}
+
+.at-control-label {
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: #64748b;
+}
+
+.at-disclosure-buttons {
+  display: flex;
+  gap: 6px;
+}
+
+.at-disclosure-buttons button {
+  border: 1px solid #cbd5e1;
+  border-radius: 8px;
+  background: #fff;
+  color: #334155;
+  padding: 8px 10px;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.at-disclosure-buttons button:hover:not(:disabled) {
+  background: #f1f5f9;
+}
+
+.at-disclosure-buttons button:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
 }
 
 .at-filter-group input,
@@ -468,10 +506,6 @@
 
   .at-receivable-heading-side {
     gap: 8px;
-  }
-
-  .at-receivable-heading .at-account-name {
-    font-size: 20px;
   }
 
   .at-account-summary-side {

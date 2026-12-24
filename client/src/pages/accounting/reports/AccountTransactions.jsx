@@ -25,6 +25,19 @@ function formatSignedMoney(value) {
   return `${prefix}${formatMoney(amount)}`;
 }
 
+function getMemberDisclosureKey(account) {
+  return JSON.stringify([String(account.account_id), String(account.customer_id || "unassigned")]);
+}
+
+function toggleDisclosure(setItems, key) {
+  setItems((previous) => {
+    const next = new Set(previous);
+    if (next.has(key)) next.delete(key);
+    else next.add(key);
+    return next;
+  });
+}
+
 function triggerBlobDownload(response, fallbackName) {
   const contentDisposition = response.headers?.["content-disposition"] || "";
   const match = contentDisposition.match(/filename="?([^"]+)"?/i);
@@ -175,6 +188,8 @@ export default function AccountTransactions({ customerMode = false } = {}) {
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState("");
   const [payload, setPayload] = useState(null);
+  const [expandedGroups, setExpandedGroups] = useState(() => new Set());
+  const [expandedMembers, setExpandedMembers] = useState(() => new Set());
 
   const [filters, setFilters] = useState({
     year: String(now.getFullYear()),
@@ -217,6 +232,8 @@ export default function AccountTransactions({ customerMode = false } = {}) {
         };
 
         setPayload(reportPayload);
+        setExpandedGroups(new Set());
+        setExpandedMembers(new Set());
         setFilters((prev) => ({
           ...prev,
           year: String(reportPayload.year || prev.year),
@@ -252,6 +269,8 @@ export default function AccountTransactions({ customerMode = false } = {}) {
       const res = await filterAccountTransactionsReport(requestFilters);
       if (!res?.success) throw new Error(res?.message || "Failed to filter report");
       setPayload(res.data);
+      setExpandedGroups(new Set());
+      setExpandedMembers(new Set());
     } catch (err) {
       setError(err?.response?.data?.message || err.message || "Failed to filter report");
     } finally {
@@ -338,9 +357,16 @@ export default function AccountTransactions({ customerMode = false } = {}) {
     const creditMovementClass = creditNormal ? "at-positive" : "at-negative";
     const AccountBlock = customerMode ? "details" : "div";
     const AccountHeader = customerMode ? "summary" : "div";
+    const memberKey = getMemberDisclosureKey(account);
     return (
-      <AccountBlock className={customerMode ? "at-member-block" : "at-account-block"} open={customerMode ? Boolean(account.transactions.length || account.starting_balance) : undefined}>
-        <AccountHeader className={customerMode ? "at-account-header at-account-summary" : "at-account-header"}>
+      <AccountBlock className={customerMode ? "at-member-block" : "at-account-block"} open={customerMode ? expandedMembers.has(memberKey) : undefined}>
+        <AccountHeader
+          className={customerMode ? "at-account-header at-account-summary" : "at-account-header"}
+          onClick={customerMode ? (event) => {
+            event.preventDefault();
+            toggleDisclosure(setExpandedMembers, memberKey);
+          } : undefined}
+        >
           <div className="at-account-summary-content">
             <h3 className="at-account-name">{customerMode
               ? (account.customer_id ? account.customer_name : (account.transactions.length || account.starting_balance ? "Tanpa anggota tertaut" : "Belum ada transaksi"))
@@ -577,6 +603,21 @@ export default function AccountTransactions({ customerMode = false } = {}) {
           <button type="submit" className="at-update-btn" disabled={submitting}>
             {submitting ? "Updating..." : "Update Report"}
           </button>
+          {customerMode ? (
+            <div className="at-filter-group at-disclosure-controls">
+              <span className="at-control-label">Tampilan</span>
+              <div className="at-disclosure-buttons">
+                <button type="button" disabled={!accountGroups.length} onClick={() => {
+                  setExpandedGroups(new Set(accountGroups.map((group) => String(group.account.account_id))));
+                  setExpandedMembers(new Set((payload.reportData || []).map(getMemberDisclosureKey)));
+                }}>Expand All</button>
+                <button type="button" disabled={!accountGroups.length} onClick={() => {
+                  setExpandedGroups(new Set());
+                  setExpandedMembers(new Set());
+                }}>Collapse All</button>
+              </div>
+            </div>
+          ) : null}
         </div>
       </form>
 
@@ -590,8 +631,11 @@ export default function AccountTransactions({ customerMode = false } = {}) {
         </div>
       ) : (
         customerMode ? accountGroups.map((group) => (
-          <details className="at-account-block at-receivable-group" key={group.account.account_id} open>
-            <summary className="at-account-header at-account-summary at-receivable-heading at-receivable-summary">
+          <details className="at-account-block at-receivable-group" key={group.account.account_id} open={expandedGroups.has(String(group.account.account_id))}>
+            <summary className="at-account-header at-account-summary at-receivable-heading at-receivable-summary" onClick={(event) => {
+              event.preventDefault();
+              toggleDisclosure(setExpandedGroups, String(group.account.account_id));
+            }}>
               <div>
                 <h3 className="at-account-name">{group.account.account_name}</h3>
                 <p className="at-account-path">Under: {group.account.master_name} &gt; {group.account.submenu_name}</p>
