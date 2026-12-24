@@ -590,20 +590,25 @@ export default function AccountTransactions({ customerMode = false } = {}) {
         </div>
       ) : (
         customerMode ? accountGroups.map((group) => (
-          <section className="at-account-block at-receivable-group" key={group.account.account_id}>
-            <div className="at-account-header at-receivable-heading">
+          <details className="at-account-block at-receivable-group" key={group.account.account_id} open>
+            <summary className="at-account-header at-account-summary at-receivable-heading at-receivable-summary">
               <div>
                 <h3 className="at-account-name">{group.account.account_name}</h3>
                 <p className="at-account-path">Under: {group.account.master_name} &gt; {group.account.submenu_name}</p>
                 <p className="at-normal-balance">Normal balance: {group.account.normal_balance === "credit" ? "Credit" : "Debit"}</p>
               </div>
-              <div className="at-customer-balance">
-                <small>Total piutang COA</small>
-                <strong className={group.balance >= 0 ? "at-positive" : "at-negative"}>{formatSignedMoney(group.balance)}</strong>
+              <div className="at-receivable-heading-side">
+                <div className="at-customer-balance">
+                  <small>Total piutang COA</small>
+                  <strong className={group.balance >= 0 ? "at-positive" : "at-negative"}>{formatSignedMoney(group.balance)}</strong>
+                </div>
+                <span className="at-account-chevron" aria-hidden="true" />
               </div>
+            </summary>
+            <div className="at-receivable-members">
+              {group.members.map((account) => <Fragment key={account.customer_id || "unassigned"}>{renderAccount(account)}</Fragment>)}
             </div>
-            {group.members.map((account) => <Fragment key={account.customer_id || "unassigned"}>{renderAccount(account)}</Fragment>)}
-          </section>
+          </details>
         )) : payload.reportData.map((account) => (
           <Fragment key={account.account_id}>{renderAccount(account)}</Fragment>
         ))
