@@ -1804,6 +1804,102 @@ export const getPublicInvoiceByNumber = asyncHandler(async (req, res) => {
   res.status(200).json(new ApiResponse(200, payload));
 });
 
+async function serializePromotorInvoiceOptions(invoices) {
+  const memberIds = [...new Set(
+    invoices
+      .map((invoice) => String(invoice.memberId || ""))
+      .filter((id) => mongoose.Types.ObjectId.isValid(id)),
+  )];
+  const members = memberIds.length
+    ? await Member.find({ _id: { $in: memberIds } }).select("name").lean()
+    : [];
+  const memberNames = new Map(
+    members.map((member) => [String(member._id), normalizeString(member.name)]),
+  );
+
+  return invoices.map((invoice) => {
+    const total = clampMoney(invoice.total);
+    const totalPaid = clampMoney(invoice.totalPaid);
+    const amountDue = Math.max(0, clampMoney(invoice.amountDue ?? total - totalPaid));
+    const memberId = String(invoice.memberId || "");
+
+    return {
+      invoiceNumber: normalizeString(invoice.invoiceNumber),
+      customerName:
+        normalizeString(invoice.customerSnapshot?.name)
+        || memberNames.get(memberId)
+        || "-",
+      status: getEffectiveInvoiceStatus(
+        invoice.status,
+        invoice.dueDate,
+        total,
+        totalPaid,
+      ),
+      total,
+      amountDue,
+      issuedDate: invoice.issuedDate || null,
+    };
+  });
+}
+
+export const searchPublicPromotorInvoices = asyncHandler(async (req, res) => {
+  const search = normalizeString(req.query.search).slice(0, 120);
+  if (search.length < 2) {
+    res.status(200).json(new ApiResponse(200, []));
+    return;
+  }
+
+  const searchPattern = new RegExp(escapeRegularExpression(search), "i");
+  const matchingMembers = await Member.find({ name: searchPattern })
+    .select("_id")
+    .limit(100)
+    .lean();
+  const invoiceQuery = {
+    $or: [
+      { invoiceNumber: searchPattern },
+      { "customerSnapshot.name": searchPattern },
+    ],
+  };
+  if (matchingMembers.length) {
+    invoiceQuery.$or.push({ memberId: { $in: matchingMembers.map((member) => member._id) } });
+  }
+
+  const invoices = await Invoice.find(invoiceQuery)
+    .select("invoiceNumber memberId customerSnapshot status dueDate issuedDate total totalPaid amountDue")
+    .sort({ issuedDate: -1, _id: -1 })
+    .limit(30)
+    .lean();
+
+  res.status(200).json(
+    new ApiResponse(200, await serializePromotorInvoiceOptions(invoices)),
+  );
+});
+
+export const verifyPublicPromotorInvoices = asyncHandler(async (req, res) => {
+  const invoiceNumbers = Array.isArray(req.body?.invoiceNumbers)
+    ? [...new Set(
+        req.body.invoiceNumbers
+          .map((value) => normalizeString(String(value || "")).toUpperCase())
+          .filter((value) => value && value.length <= 100),
+      )].slice(0, 30)
+    : [];
+
+  if (!invoiceNumbers.length) {
+    throw new ApiError(400, "Pilih minimal satu nomor invoice yang valid");
+  }
+
+  const invoices = await Invoice.find({
+    invoiceNumber: { $in: invoiceNumbers },
+  })
+    .select("invoiceNumber memberId customerSnapshot status dueDate issuedDate total totalPaid amountDue")
+    .sort({ issuedDate: -1, _id: -1 })
+    .lean();
+
+  res.status(200).json(
+    new ApiResponse(200, await serializePromotorInvoiceOptions(invoices)),
+  );
+});
+
 export const getPublicMemberInvoicesByUuid = asyncHandler(async (req, res) => {
   const uuid = normalizeString(req.params.uuid);
 

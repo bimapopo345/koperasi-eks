@@ -16,6 +16,8 @@ import {
 import {
   getPublicInvoiceByNumber,
   getPublicMemberInvoicesByUuid,
+  searchPublicPromotorInvoices,
+  verifyPublicPromotorInvoices,
 } from "../controllers/admin/invoice.controller.js";
 import {
   getEffectiveRegistrationStatus,
@@ -51,6 +53,8 @@ const donationUpload = multer({
 });
 
 router.get("/ripl/active", getPublicActiveRipl);
+router.get("/promotor-invoices/search", searchPublicPromotorInvoices);
+router.post("/promotor-invoices/verify", verifyPublicPromotorInvoices);
 router.get("/invoices/:invoiceNumber", getPublicInvoiceByNumber);
 router.get("/member-invoices/:uuid", getPublicMemberInvoicesByUuid);
 
